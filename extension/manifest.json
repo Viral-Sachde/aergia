@@ -1,0 +1,26 @@
+{
+  "name": "Aergia",
+  "short_name": "Aergia",
+  "version": "1.0.0",
+  "description": "Keep the one that matters. Clean up Google Photos or a folder of photos: compare similar shots, delete with undo, and compress.",
+  "manifest_version": 3,
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://photos.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.usercontent.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open Aergia"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

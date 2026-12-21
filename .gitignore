@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+data/
+*.zip
+.DS_Store
+takeout/
+dist/
+engine/target/
+site/app/
+.vercel/

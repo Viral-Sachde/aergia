@@ -1,0 +1,7 @@
+{
+  "name": "aergia-site",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=20"},
+  "dependencies": {"redis": "^5.8.0"}
+}

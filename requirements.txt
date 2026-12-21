@@ -1,0 +1,3 @@
+# For the tests: they make sample photos.
+numpy==2.0.2
+pillow==11.3.0
