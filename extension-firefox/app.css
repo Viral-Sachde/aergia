@@ -45,11 +45,19 @@ nav small{font:400 13px var(--px);color:var(--faint);margin-left:7px}nav button[
 #busy,#job,#error{width:100%}#busy{display:flex;gap:14px;align-items:center;font:400 13px var(--px);color:var(--ink2);padding:2px 8px 6px}#bar{flex:1;max-width:520px}
 #busy::before{content:'';width:10px;height:10px;background:var(--ink);flex:none;animation:blink 1s steps(2) infinite}
 @keyframes blink{50%{opacity:.15}}
-#job{display:flex;gap:16px;align-items:center;padding:12px;border-radius:24px;background:var(--fill2)}
-#job img{width:68px;height:68px;object-fit:cover;border-radius:16px;flex:none;background:#fff}#job .what{flex:1;min-width:0}#job progress{width:100%;margin-top:8px}
-#job .line{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;font:400 18px var(--serif);letter-spacing:-.02em}#job .line span{font:400 14px var(--px);color:var(--ink2)}
+/* Compression: one slim line. Hover or keyboard focus opens the rest over the page, so nothing below moves. */
+#work{position:relative;width:100%;height:44px;outline-offset:0;border-radius:22px}#work:not(:has(section:not([hidden]))){display:none}
+#panel{position:absolute;inset:0 0 auto;max-height:44px;overflow:clip;border-radius:22px;background:var(--fill2);transition:max-height .3s var(--ease),box-shadow .3s}
+#work:hover #panel,#work:focus-visible #panel,#work:has(:focus-visible) #panel{max-height:320px;box-shadow:0 20px 50px #0000002e}
+#job{display:flex;gap:12px;align-items:flex-start;padding:8px 16px 8px 8px}
+#job img{width:28px;height:28px;object-fit:cover;border-radius:9px;flex:none;background:#fff}
+#job .what{flex:1;min-width:0;display:grid;grid-template-columns:fit-content(40%) minmax(40px,1fr) auto;gap:0 14px;align-items:center}#job .line{display:contents}
+#job strong{grid-area:1/1;font:400 17px/28px var(--serif);letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#job progress{grid-area:1/2;width:100%}#job .line span{grid-area:1/3;font:400 13px/28px var(--px);color:var(--ink2);white-space:nowrap}#job .steps{grid-area:2/1/3/4}
 .steps{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:8px 0 0;padding:0;font:400 13px var(--px);color:var(--faint);text-transform:lowercase}.steps .now{color:var(--ink)}.steps .ok{color:var(--green)}
-#error button,#job button{flex:none}
+#queue{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:5px 8px 12px 16px}#queue button{padding:7px 14px;font-size:15px}
+#queue .label{margin-right:auto}#queue .label,#queue .strip span{font:400 13px var(--px);color:var(--ink2);text-transform:lowercase;white-space:nowrap;align-self:center}
+#queue .strip{order:1;flex:0 0 100%;min-width:0;margin:0;padding:3px 0}#queue .strip button{width:44px;height:44px;padding:0;border-radius:12px;position:relative}#queue .strip button:hover img,#queue .strip button:focus-visible img{opacity:.3}#queue .strip button::after{content:'';position:absolute;inset:0;opacity:0;background:center/14px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 2l10 10M12 2L2 12' fill='none' stroke='%231a1a1a' stroke-width='2.2'/%3E%3C/svg%3E")}#queue .strip button:hover::after,#queue .strip button:focus-visible::after{opacity:1}
+#error button{flex:none}
 #error{display:flex;gap:14px;align-items:center;justify-content:space-between;overflow-wrap:anywhere;padding:10px 10px 10px 18px;border-radius:22px;color:#8f1d20;background:#ffe9e8;font-size:14px}
 
 /* ---- pages ---- */
@@ -75,11 +83,11 @@ main{padding:44px 28px;max-width:1800px;margin:auto}
 .tile .open::after{content:'';position:absolute;right:12px;bottom:12px;width:34px;height:34px;border-radius:50%;opacity:0;transform:scale(.5);transition:opacity .2s,transform .35s var(--spring);background:center/13px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 2l10 10M12 2L2 12' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E")}
 .tile.sel .open::after{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 7.4l3.2 3 6.8-7' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E")}
 .tile.off .open::after{opacity:1;transform:none;background-color:var(--red)}.tile.sel .open::after{opacity:1;transform:none;background-color:var(--sel)}
-.tile.off img[src]{opacity:.4;filter:grayscale(.8)}.tile.off{box-shadow:0 0 0 3px var(--red)}.tile.sel{box-shadow:0 0 0 3px var(--sel)}
+.tile.off img[src]{opacity:.4;filter:grayscale(.8)}.tile.off{box-shadow:0 0 0 3px var(--red)}.tile.sel{box-shadow:0 0 0 3px var(--sel)}.tile.wait{box-shadow:0 0 0 3px var(--ink)}
 .cap{padding:10px 10px 12px 14px;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font:400 12px var(--px);color:var(--mute)}.cap>span:first-child{margin-right:auto}
 .badge{position:absolute;left:12px;top:12px;display:inline-flex;align-items:center;background:#fff;color:var(--ink);border:1px solid var(--line);font:400 16px/1 var(--serif);letter-spacing:-.02em;border-radius:999px;padding:8px 14px;pointer-events:none}
 .badge.r{left:auto;right:12px;font:400 13px/1 var(--px)}
-.cap button{padding:6px 13px;font-size:15px}.off .mark{background:var(--red);border-color:var(--red);color:#fff}.sel .mark{background:var(--sel);border-color:var(--sel);color:#fff}.err{color:#8f1d20;width:100%;font-size:12px}
+.cap button{padding:6px 13px;font-size:15px}.off .mark{background:var(--red);border-color:var(--red);color:#fff}.sel .mark:not(.kill),.sel .choose{background:var(--sel);border-color:var(--sel);color:#fff}.err{color:#8f1d20;width:100%;font-size:12px}
 #dock,#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;border:1px solid var(--hair);border-radius:999px;box-shadow:0 20px 50px #0000002e;padding:8px 8px 8px 22px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;z-index:4;max-width:calc(100vw - 30px);font:400 17px var(--serif);animation:rise .5s var(--spring)}
 #dock>span{font:400 14px var(--px);color:var(--ink2);margin-right:6px}#dock button{font-size:16px;padding:10px 18px}
 #toast{bottom:96px;background:var(--ink);color:#fff;border-color:var(--ink)}#toast button{background:var(--accent);border-color:transparent}

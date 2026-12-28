@@ -135,6 +135,32 @@ try {
   await click('Trash', '#nav'); await sleep(500); await click('Empty the trash'); await idle();
   ok('empty the trash', !await exists('.aergia-trash/big~2.jpg') && await exists('big.jpg') && await exists('trip/a-other.jpg'));
 
+  // The queue: several at once, more added while one runs, stop, continue, take out.
+  await click('Rescan'); await idle(); await click('Compress', '#nav');
+  const mark = k => press(k, 'Select'), q = () => S("[S.queue.now,...S.queue.list.map(q=>q.key)].join()"), until = async (f, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await f()) return true; return false; };
+  await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.queue.now==='big.jpg'"));
+  await mark('b.jpg'); await mark('a.jpg'); ok('more can be picked while one is compressed', await ev("document.getElementById('dock').textContent").then(t => /^2 items.*Add to queue/.test(t))); await click('Add to queue', '#dock');
+  ok('they wait in a visible queue: ' + await q(), await q() === 'big.jpg,b.jpg,a.jpg' && await ev("(()=>{const e=document.getElementById('queue');return !e.hidden&&e.querySelectorAll('.strip button').length===2&&/2 waiting/.test(e.textContent)})()") && await S('S.pick.size') === 0);
+  await shot('queue');
+  await click('Stop after this one', '#queue'); await idle();
+  ok('stop leaves the rest waiting: ' + await q(), await q() === ',b.jpg,a.jpg' && await S("S.tight.has('big.jpg')&&!S.tight.has('b.jpg')") && await ev("/Paused: 2 waiting/.test(document.getElementById('queue').textContent)"));
+  await press('a.jpg', 'Unqueue'); ok('one can be taken out', await q() === ',b.jpg'); await click('Undo', '#toast'); await idle(); ok('undo works while the queue is paused', await q() === ',b.jpg' && !await S("S.tight.has('big.jpg')") && !await err()); await mark('a.jpg'); await mark('big.jpg'); await click('Add to queue', '#dock');
+  const order = []; await until(async () => { const k = await S('S.queue.now'); if (k && order.at(-1) !== k) order.push(k); return !await S('S.working'); }, 60000);
+  ok('the queue then runs in order, to the end: ' + order.join() + ', ' + await ev("document.getElementById('toast').textContent"), order.join() === 'b.jpg,a.jpg,big.jpg' && await S("S.tight.has('b.jpg')&&S.tight.has('big.jpg')&&/much smaller/.test(S.bad.get('a.jpg'))&&!S.queue.list.length") && await ev("document.getElementById('queue').hidden") && /^2 items compressed.*1 not compressed/.test(await ev("document.getElementById('toast').textContent")) && !await err());
+  await click('Undo', '#toast'); await idle(); ok('undo covers the whole run', await S("!S.tight.has('big.jpg')&&!S.tight.has('b.jpg')") && !await err());
+
+  // The same from Similar, next to the delete marks.
+  await click('Similar', '#nav'); await mark('big.jpg').then(() => ok('a photo that is not in a group is not here', false), () => {});
+  await mark('b.jpg'); await press('trip/a-small.jpg', 'Delete');
+  ok('Similar: picks and delete marks side by side: ' + await ev("document.getElementById('dock').textContent"), await ev("/^1 item, saves about.*Compress and replace.*Delete 1/.test(document.getElementById('dock').textContent)")); await shot('similar-pick');
+  await press('b.jpg', 'Delete'); ok('marking for deletion takes it out of the picks', await S('S.pick.size') === 0 && await S("S.drop.has('b.jpg')")); await press('b.jpg', 'Will be deleted');
+  const able = await ev("+[...document.querySelectorAll('.head button')].find(b=>/to compress$/.test(b.textContent)).textContent.split(' ')[1]"); await click('Select ' + able + ' to compress'); const picked = JSON.parse(await S('JSON.stringify([...S.pick])'));
+  await click('Compress and replace', '#dock'); await idle();
+  ok('Similar: all picked photos went through the queue, the delete mark stayed: ' + picked.join(), picked.length === able && able >= 1 && picked.includes('b.jpg') && await S("S.tight.has('b.jpg')&&!S.queue.list.length&&S.pick.size===0&&[...S.drop].join()==='trip/a-small.jpg'") && !await err());
+  await click('Undo', '#toast'); await idle(); await press('trip/a-small.jpg', 'Will be deleted');
+  await click('Compress', '#nav'); await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.queue.now==='big.jpg'")); await click('Similar', '#nav'); await mark('b.jpg'); await click('Add to queue', '#dock');
+  ok('Similar: more can be added while one is compressed: ' + await q(), await q() === 'big.jpg,b.jpg'); await shot('similar-queue'); await idle(); ok('and it runs next', await S("S.tight.has('big.jpg')&&S.tight.has('b.jpg')") && !await err());
+
   // A folder swept before 1.0, when Aergia was FotoSweep: its trash and choices move to the new names.
   await ev(`(async()=>{const o=await navigator.storage.getDirectory();const d=await o.getDirectoryHandle('old',{create:true});const b=await (await d.getDirectoryHandle('.fotosweep-trash',{create:true})).getDirectoryHandle('trip',{create:true});let w=await (await b.getFileHandle('gone.jpg',{create:true})).createWritable();await w.write(await (await fetch('/fx/a.jpg')).blob());await w.close();w=await (await d.getFileHandle('.fotosweep.json',{create:true})).createWritable();await w.write('{"kept":"yes"}');await w.close();await aergia.useFolder(d)})()`); await idle();
   ok('a folder from before 1.0 keeps its trash and choices under the new names', await ev(`(async()=>{const d=await (await navigator.storage.getDirectory()).getDirectoryHandle('old');const has=async(...p)=>{let x=d;const f=p.pop();try{for(const q of p)x=await x.getDirectoryHandle(q);await x.getFileHandle(f);return true}catch(e){return false}};let oldBin=true;try{await d.getDirectoryHandle('.fotosweep-trash')}catch(e){oldBin=false}return await has('.aergia-trash','trip','gone.jpg')&&!oldBin&&!await has('.fotosweep.json')&&JSON.parse(await (await (await d.getFileHandle('.aergia.json')).getFile()).text()).kept==='yes'})()`));
@@ -145,6 +171,12 @@ try {
   t = Date.now(); await click('Rescan'); await idle(); const warm = Date.now() - t;
   console.log(`      400 photos: first scan ${(cold / 1000).toFixed(1)} s, rescan ${(warm / 1000).toFixed(1)} s`);
   ok('400 photos scanned and grouped', await S('S.lib.size') === 400 && await S('S.open().length') >= 2 && !await err());
+  // A long queue: one slim line, opened by hovering, never wider than the header, and the page stays put.
+  await ev("scrollTo(0,0)"); await click('Compress', '#nav'); await click('Select all'); await click('Compress and replace', '#dock'); await until(() => ev("!document.getElementById('job').hidden"));
+  const point = (x, y) => cmd('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y}), look = async () => { await sleep(450); return ev("(()=>{const r=id=>document.getElementById(id).getBoundingClientRect(),s=document.querySelector('#queue .strip');return {h:r('panel').height,top:r('top').height,main:r('main').top,right:r('panel').right<=r('top').right&&r('queue').right<=r('panel').right&&s.getBoundingClientRect().right<=r('panel').right,wide:s.scrollWidth>s.clientWidth,page:document.documentElement.scrollWidth<=innerWidth,cut:r('queue').bottom>r('panel').bottom+1}})()"); };
+  await point(700, 800); const slim = await look(); await shot('slim'); const mid = await ev("(()=>{const r=document.getElementById('work').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()"); await point(...mid); const wide = await look(); await shot('hover');
+  ok('a long queue is one slim line until hovered: ' + JSON.stringify([slim, wide]), slim.h === 44 && wide.h > 120 && !wide.cut && wide.main === slim.main && wide.top === slim.top);
+  ok('and scrolls inside the header', wide.wide && wide.right && wide.page); await click('Clear queue', '#queue'); await idle();
   ok('no errors in the page: ' + errors.join(' | ').slice(0, 300), !errors.length);
 } catch (e) { console.log('ERROR', e.message); failed++; }
 console.log(failed ? failed + ' FAILED' : 'ALL PASSED'); quit(failed ? 1 : 0);

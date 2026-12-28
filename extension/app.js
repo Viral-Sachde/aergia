@@ -36,12 +36,18 @@ const pk = k => g.local ? g.email + '/' + k : k;
 let lib = new Map(), sets = [], tab = 'similar', loose = false, ready = false, working = false;
 let drop = new Set(), pick = new Set(), keepAll = [], jobs = {}, proven = false, quota = null, bin = null, shown = 40, freed = 0;
 let stacks = [], ignored = new Set(), tight = new Set(), showIgnored = false, limit = 1.5, kind = 'all', quality = 'best'; // limit: compress photos bigger than this many MB. tight: already compressed, never offered again
+// Photos waiting to be compressed. They run one at a time, and more can join while one runs.
+const Q = {list: [], now: null, on: false, stop: false, n: 0, saved: 0}; // list: {key, level}. n: started in this run
+const inQueue = k => Q.now === k ? 'now' : Q.list.some(q => q.key === k) ? 'waiting' : '';
 const bad = new Map(), mine = k => g.email + ':' + k;
 // Decisions are saved twice: here, and next to the Google Photos site data. Firefox clears
 // this first place when a temporary add-on goes away.
-const save = async () => {
+// One save at a time, so an older one can never land on top of a newer one.
+let saving = Promise.resolve();
+const save = () => { const to = g, at = mine('state'); return saving = saving.catch(() => {}).then(() => write(to, at)); };
+const write = async (to, at) => {
   const all = {keepAll, jobs, proven, limit, kind, quality, ignored: [...ignored], tight: [...tight], drop: [...drop], at: Date.now()};
-  await put('kv', mine('state'), all); await g.note(mine('state'), JSON.stringify(all));
+  await put('kv', at, all); await to.note(at, JSON.stringify(all));
 };
 async function recall() {
   const a = await get('kv', mine('state')) || {}; let b = {};
@@ -66,32 +72,35 @@ function busy(text, part) { $('busy').hidden = !text; $('busytext').textContent 
 const STEPS = ['Downloading', 'Compressing', 'Uploading', 'Checking', 'Finishing'];
 const SHARE = [0, 0.3, 0.45, 0.8, 0.95, 1]; // how far along each step starts
 let J = null;
-function job(i, step, part, n = 1, total = 1, saved = 0, only = false) {
+function title() {
+  if (!J) return;
+  const total = Q.n + Q.list.length;
+  J.name.textContent = (J.only ? 'Preview of ' : total > 1 ? `${Q.n} of ${total}: ` : '') + J.text;
+}
+function job(i, step, part, only = false) {
   if (!i) { clearInterval(J?.timer); J = null; $('job').hidden = true; return; }
   busy();
   const steps = only ? STEPS.slice(0, 2) : STEPS, at = Math.max(0, steps.indexOf(step)), end = only ? SHARE[2] : 1;
   if (!J || J.key !== i.key) {
     clearInterval(J?.timer);
     const m = el('img', {alt: ''}); picture(i, 800).then(u => { m.src = u; }, () => {});
-    J = {key: i.key, mine: 0, name: el('strong'), pct: el('span'), bar: el('progress', {max: 1, 'aria-label': 'Compression progress'}), list: el('ol', {className: 'steps'}), stop: btn('Stop after this one', () => { stopped = true; J.stop.disabled = true; J.stop.textContent = 'Stopping after this one'; })};
-    $('job').replaceChildren(m, el('div', {className: 'what'}, el('div', {className: 'line'}, J.name, J.pct), J.bar, J.list), J.stop);
-    J.stop.hidden = total < 2; J.stop.disabled = stopped;
+    J = {key: i.key, text: i.name, only, mine: 0, name: el('strong'), pct: el('span'), bar: el('progress', {max: 1, 'aria-label': 'Compression progress'}), list: el('ol', {className: 'steps'})};
+    $('job').replaceChildren(m, el('div', {className: 'what'}, el('div', {className: 'line'}, J.name, J.pct), J.bar, J.list));
   }
-  // One bar for the whole job. It never runs backwards, and steps without a
+  // The bar is for this photo, the queue below shows what is left. It never runs backwards, and steps without a
   // measurable percentage creep forward so it does not look stuck.
   const draw = () => {
     if (!J) return;
     const p = part ?? 0.9 * (1 - Math.exp(-(performance.now() - began) / 8000));
     J.mine = Math.max(J.mine, (SHARE[at] + (SHARE[at + 1] - SHARE[at]) * p) / end);
-    const all = (n - 1 + J.mine) / total;
-    J.pct.textContent = `${Math.round(all * 100)}%${saved ? `, ${size(saved)} saved so far` : ''}`;
-    J.bar.value = all;
+    J.pct.textContent = `${Math.round(J.mine * 100)}%${Q.saved > 0 && !only ? `, ${size(Q.saved)} saved so far` : ''}`;
+    J.bar.value = J.mine;
   };
   const began = performance.now();
   clearInterval(J.timer);
   if (part == null) J.timer = setInterval(draw, 250);
   draw();
-  J.name.textContent = (total > 1 ? `${n} of ${total}: ` : '') + (only ? 'Preview of ' : '') + i.name;
+  title();
   J.list.replaceChildren(...steps.map((s, k) => el('li', {className: k < at ? 'ok' : k === at ? 'now' : '', 'aria-current': k === at ? 'step' : null}, (k < at ? '\u2713 ' : '') + (g.local ? {Downloading: 'Reading', Uploading: 'Saving'}[s] || s : s) + (k === at && part != null ? ` ${Math.round(part * 100)}%` : ''))));
   $('job').hidden = false;
 }
@@ -130,7 +139,7 @@ async function scan(ask = false) {
     if (g.email !== seenAs) { urls.forEach(u => u.then(URL.revokeObjectURL, () => {})); urls.clear(); seenAs = g.email; }
     clearTimeout(keepTimer); if (ready) await save();
     const s = await recall(); keepAll = s.keepAll || []; jobs = s.jobs || {}; proven = !!s.proven; limit = s.limit || 1.5; ignored = new Set(s.ignored || []); tight = new Set(s.tight || []); kind = s.kind || 'all'; quality = s.quality || 'best';
-    ready = false; drop.clear(); pick.clear(); bad.clear(); bin = null; draw();
+    ready = false; drop.clear(); pick.clear(); bad.clear(); Q.list = []; bin = null; draw();
     const [all, q] = [await g.library(n => busy(`Reading ${g.local ? 'the folder' : 'your library'}: ${count(n, 'item')}`)), await g.quota().catch(() => null)];
     quota = q;
     lib = new Map([...all].filter(([, i]) => i.owned));
@@ -248,41 +257,66 @@ async function remove(keys) {
 
 // ---------- compress ----------
 let made = null;
-async function prepare(i, say) { if (made?.key !== i.key) made = {key: i.key, ...await make(g, i, say, quality)}; return made; }
-async function compress(keys) {
+async function prepare(i, say, level) { if (made?.key !== i.key || made.level !== level) made = {key: i.key, level, ...await make(g, i, say, level)}; return made; }
+// Puts photos in the queue, and starts it if it is not running.
+function compress(keys) {
+  if (working && !Q.on) return;
+  for (const k of keys) { pick.delete(k); if (lib.has(k) && !inQueue(k)) { bad.delete(k); drop.delete(k); Q.list.push({key: k, level: quality}); } }
+  return Q.on ? refresh() : runQueue();
+}
+function unqueue(keys) { Q.list = Q.list.filter(q => !keys.includes(q.key)); refresh(); }
+async function runQueue() {
+  if (working || !Q.list.length) return;
   await change('Starting', async () => {
-    let n = 0, saved = 0, step = ''; const done = []; scrollTo(0, 0);
-    let row = 0; // failures in a row
-    for (const k of keys) {
-      const i = lib.get(k); n++; if (!i) continue;
-      bad.delete(k); // forget an earlier failure
-      if (stopped) break;
-      const say = (t, part) => { step = t; job(i, t, part, n, keys.length, saved); };
+    const done = [], lost = []; let row = 0, step = '', broke = null; // row: failures in a row
+    Object.assign(Q, {on: true, stop: false, n: 0, saved: 0}); draw();
+    while (Q.list.length && !Q.stop && !broke) {
+      const {key: k, level} = Q.list.shift(), i = lib.get(k); if (!i) continue;
+      Q.now = k; Q.n++; step = 'Starting'; refresh();
+      const say = (t, part) => { step = t; job(i, t, part); };
       try {
-        const m = await prepare(i, say);
-        const at = `${k}@${quality}`, x = g.local ? await g.replace(i, m, say) : await replace(g, i, m, {key: jobs[at], save: key => { jobs[at] = key; return save(); }}, say, mates(new Set([k])));
-        saved += i.space - (x.space ?? x.size); freed += i.space - (x.space ?? x.size); delete jobs[at]; proven = true; await save();
+        const m = await prepare(i, say, level);
+        const at = `${k}@${level}`, x = g.local ? await g.replace(i, m, say) : await replace(g, i, m, {key: jobs[at], save: key => { jobs[at] = key; return save(); }}, say, mates(new Set([k])));
+        const won = i.space - (x.space ?? x.size); Q.saved += won; freed += won; delete jobs[at]; proven = true; await save();
         const fresh = {...i, key: x.key, dedup: x.dedup, thumb: x.thumb, w: x.w, h: x.h, size: x.size, space: x.space ?? x.size, name: x.name};
-        lib.delete(k); lib.set(fresh.key, fresh); swap(k, fresh.key); drop.delete(k); tight.add(fresh.key); row = 0; await save();
+        lib.delete(k); lib.set(fresh.key, fresh); swap(k, fresh.key); drop.delete(k); tight.add(fresh.key); row = 0; done.push([i, fresh]); await save();
         const {hash, color, mean, std, sharp} = fresh; if (hash) await put('print', pk(fresh.key), {hash, color, mean, std, sharp, size: fresh.size, mtime: fresh.mtime});
-        pick.delete(k); bin = null; done.push([i, fresh]); made = null;
       } catch (e) {
-        made = null; pick.delete(k); bad.set(k, e.message.split(' Details:')[0]);
-        if (e.small) { tight.add(k); await save(); }
-        // In a batch, one photo that cannot be read is passed over. Three in a row means something is wrong.
-        if (!(e instanceof Skip) && !(keys.length > 1 && ['Downloading', 'Compressing'].includes(step) && ++row < 3)) { console.error(e); throw new GoogleError(`Stopped at ${i.name} while ${step.toLowerCase()}: ${e.message || e.name}`); }
+        lost.push(k); bad.set(k, e.message.split(' Details:')[0]);
+        if (e.small) { tight.add(k); await save().catch(console.error); }
+        // One photo that cannot be read is passed over. Three in a row means something is wrong, and
+        // until one photo has worked, so does any failure. Then the rest wait in the queue.
+        const passed = proven && Q.n + Q.list.length > 1 && ['Downloading', 'Compressing'].includes(step) && ++row < 3;
+        if (!(e instanceof Skip) && !passed) { console.error(e); broke = new GoogleError(`Stopped at ${i.name} while ${step.toLowerCase()}: ${e.message || e.name}`); }
       }
+      made = null; bin = null; pick.delete(k); Q.now = null;
     }
-    const skipped = keys.filter(k => bad.has(k)).length;
-    toast(!done.length && keys.length === 1 && skipped ? `Not compressed. ${bad.get(keys[0])}` : `${count(done.length, 'item')} compressed, ${size(saved)} saved${skipped ? `. ${skipped} not compressed, see the notes under them` : ''}`, done.length ? () => change('Bringing the originals back', async () => {
+    const saved = Q.saved; Q.on = Q.stop = false;
+    if (done.length || !broke) toast(!done.length && lost.length === 1 ? `Not compressed. ${bad.get(lost[0])}` : `${count(done.length, 'item')} compressed, ${size(saved)} saved${lost.length ? `. ${lost.length} not compressed, see the notes under them` : ''}`, done.length ? () => change('Bringing the originals back', async () => {
       if (g.local) { await g.restore(done.map(([o]) => o.dedup)); done.forEach(([o]) => { lib.set(o.key, o); tight.delete(o.key); }); await save(); } else {
       await g.restore(done.map(([o]) => o.dedup)); done.forEach(([o]) => lib.set(o.key, o));
       await g.trash(done.map(([, f]) => f.dedup)); done.forEach(([o, f]) => { lib.delete(f.key); swap(f.key, o.key); }); await save(); } freed -= saved; bin = null; toast('Originals restored');
     }) : null);
+    if (broke) throw broke;
   });
-  stopped = false;
 }
-let stopped = false;
+// The queue, under the progress in the header. Paused after a stop or an error, until Continue.
+function showQueue() {
+  Q.list = Q.list.filter(q => lib.has(q.key)); title();
+  const n = Q.list.length; $('queue').hidden = !ready || !n; if ($('queue').hidden) return $('queue').replaceChildren();
+  const at = $('queue').querySelector('.strip')?.scrollLeft || 0;
+  const strip = el('div', {className: 'strip'}, ...Q.list.slice(0, 40).map(({key}) => { const i = lib.get(key), m = el('img', {alt: ''}); picture(i, 800).then(u => { m.src = u; }, () => {}); return btn(m, () => unqueue([key]), '', {title: `Take ${i.name} out of the queue`, 'aria-label': `Take ${i.name} out of the queue`}); }), n > 40 ? el('span', {}, `and ${(n - 40).toLocaleString()} more`) : null);
+  $('queue').replaceChildren(el('span', {className: 'label'}, `${Q.on ? 'Up next' : 'Paused'}: ${n.toLocaleString()} waiting`), strip,
+    Q.on ? btn(Q.stop ? 'Keep going' : 'Stop after this one', () => { Q.stop = !Q.stop; showQueue(); }) : btn('Continue', runQueue, 'go', {disabled: working}),
+    btn('Clear queue', () => unqueue(Q.list.map(q => q.key)), 'plain'));
+  strip.scrollLeft = at;
+}
+// Shows a change in the queue without taking the size slider out of the hand, or loading the trash again.
+function refresh() {
+  if (!ready) return;
+  if (tab === 'compress' && $('biglist')) { shrinkView(true); if ($('view').open) paint(); } else if (tab === 'trash') menu(); else return draw();
+  showQueue();
+}
 
 // ---------- screens ----------
 const TABS = {similar: ['Similar', () => open().length], compress: ['Compress', () => big().length], poor: ['Blurry and dark', () => poor().length], screens: ['Screenshots', () => screens().length], trash: ['Trash', () => null]};
@@ -294,7 +328,7 @@ function draw() {
   menu();
   $('who').replaceChildren(...(g.email ? [el('div', {}, g.email, quota?.total ? el('div', {className: 'mute'}, `${size(quota.used)} of ${size(quota.total)} used`) : null), ready && quota?.total ? el('progress', {max: quota.total, value: quota.used, 'aria-label': 'Storage used'}) : null, btn('Rescan', () => scan(), '', {disabled: working}), btn('Switch', () => { ready = false; localStorage.removeItem('scanned'); fail(); draw(); }, 'plain', {disabled: working})].filter(Boolean) : []));
   if (!ready) { if (!working) start(); else $('main').replaceChildren(); } else ({similar, compress: () => shrinkView(), poor: () => review(poor(), 'Blurry and dark', 'Soft focus, fog and night shots can land here too. Pick what you want to delete.'), screens: () => review(screens(), 'Screenshots', 'Check for tickets, receipts and chats before deleting.'), trash: trashView})[tab]();
-  dock(); if ($('view').open) paint();
+  dock(); showQueue(); if ($('view').open) paint();
 }
 // The choice of source. Google Photos first, a folder second.
 const ICON = {
@@ -345,7 +379,7 @@ const sizePics = () => document.documentElement.style.setProperty('--pic', (loca
 const more = n => n > shown ? el('p', {}, btn(`Show more (${(n - shown).toLocaleString()} left)`, () => { shown += 40; draw(); })) : null;
 const empty = t => el('p', {className: 'empty mute'}, t);
 function mark(list, k) {
-  if (drop.has(k)) drop.delete(k); else { if (list.every(i => i.key === k || drop.has(i.key))) return toast('One photo in each group has to stay.'); drop.add(k); }
+  if (drop.has(k)) drop.delete(k); else { if (list.every(i => i.key === k || drop.has(i.key))) return toast('One photo in each group has to stay.'); drop.add(k); pick.delete(k); Q.list = Q.list.filter(q => q.key !== k); }
   draw();
 }
 function tile(i, o) {
@@ -355,31 +389,37 @@ function tile(i, o) {
 function similar() {
   const here = showIgnored, all = open(), k = keepers(); showIgnored = !here; const other = open().length; showIgnored = here;
   const same = all.flatMap(x => x.list.filter(i => copyOf(x.s, i) && !i.fav && !k.has(i.key)).map(i => i.key));
+  // Photos can be picked for compressing here too. One that is marked for deletion cannot, and nothing hidden stays picked.
+  const can = new Set(all.flatMap(x => x.list).filter(i => !drop.has(i.key) && !inQueue(i.key) && shrinks(i)).map(i => i.key));
+  pick.forEach(q => can.has(q) || pick.delete(q));
   $('main').replaceChildren(head(here ? 'Similar photos: kept' : 'Similar photos', here ? 'You chose to keep these. They are not suggested again.' : 'Click a photo to zoom in and compare. Mark what you do not want, then delete.',
     here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} kept`, () => { showIgnored = !here; shown = 40; draw(); scrollTo(0, 0); }) : null,
     el('label', {}, 'Match ', el('select', {onchange: e => { loose = e.target.value === '1'; drop.clear(); change('Grouping', group); }}, el('option', {value: '0', selected: !loose}, 'close'), el('option', {value: '1', selected: loose}, 'loose, include bursts'))),
-    same.length ? btn(`Mark ${count(same.length, 'exact copy', 'exact copies')}`, () => { same.forEach(k => drop.add(k)); draw(); }) : null),
+    same.length ? btn(`Mark ${count(same.length, 'exact copy', 'exact copies')}`, () => { same.forEach(k => drop.add(k)); draw(); }) : null,
+    can.size ? btn(`Select ${can.size.toLocaleString()} to compress`, () => { can.forEach(q => pick.add(q)); draw(); }) : null),
   ...all.slice(0, shown).map(({s, list}) => el('section', {className: 'group'},
     el('div', {className: 'ghead'}, el('h2', {}, `${count(list.length, 'photo')}, ${day(list[0])}`, s.stack ? el('small', {className: 'mute'}, ', stacked in Google Photos') : null), btn('Compare', () => view(list, 0, true)),
       here ? null : btn('Mark all but the best', () => { list.forEach((i, n) => n && !i.fav && !k.has(i.key) ? drop.add(i.key) : drop.delete(i.key)); draw(); }),
       here ? btn('Stop keeping', () => { const go = new Set(list.map(i => i.key)); keepAll = keepAll.map(q => q.filter(x => !go.has(x))).filter(q => q.length); draw(); })
         : btn('Keep all', () => { const mine = list.map(i => i.key); keepAll.push(mine); mine.forEach(q => drop.delete(q)); draw(); toast('Kept. This group will not be suggested again.', () => { keepAll = keepAll.filter(q => q !== mine); draw(); }); })),
-    el('div', {className: 'row'}, ...list.map((i, n) => tile(i, {cls: drop.has(i.key) ? 'off' : '', badge: n === 0 ? 'Best' : !here && k.has(i.key) ? 'You kept this' : copyOf(s, i) ? 'Same picture' : '', open: () => view(list, n, false),
-      text: `${size(i.size)}, ${i.w} x ${i.h}`, buttons: [!drop.has(i.key) && shrinks(i) ? btn(`Compress to ${size(i.after)}`, () => compress([i.key]), '', {disabled: working}) : null, btn(drop.has(i.key) ? 'Will be deleted' : 'Delete', () => mark(list, i.key), 'mark', {'aria-pressed': String(drop.has(i.key))})]}))))),
+    el('div', {className: 'row'}, ...list.map((i, n) => tile(i, {cls: drop.has(i.key) ? 'off' : pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: n === 0 ? 'Best' : !here && k.has(i.key) ? 'You kept this' : copyOf(s, i) ? 'Same picture' : '', open: () => view(list, n, false),
+      text: `${size(i.size)}, ${i.w} x ${i.h}`, buttons: [queueButton(i) || (!drop.has(i.key) && shrinks(i) ? btn(`Compress to ${size(i.after)}`, () => compress([i.key]), '', {disabled: working && !Q.on}) : null), can.has(i.key) ? btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'choose', {'aria-pressed': String(pick.has(i.key)), title: 'Select to compress'}) : null, btn(drop.has(i.key) ? 'Will be deleted' : 'Delete', () => mark(list, i.key), 'mark kill', {'aria-pressed': String(drop.has(i.key))})]}))))),
   ...[all.length ? more(all.length) : empty('No similar photos left.')].filter(Boolean));
 }
+// What a photo that is in the queue shows in place of its usual button.
+const queueButton = i => ({now: () => btn('Compressing', null, 'mark', {disabled: true}), waiting: () => btn('Unqueue', () => unqueue([i.key]), 'mark')})[inQueue(i.key)]?.();
 const flip = k => { pick.has(k) ? pick.delete(k) : pick.add(k); draw(); };
 function shrinkView(live = false) {
-  const all = big(), lost = all.filter(i => bad.has(i.key)), todo = all.filter(i => !bad.has(i.key)), any = new Set(all.map(i => i.key));
+  const all = big(), lost = all.filter(i => bad.has(i.key)), todo = all.filter(i => !bad.has(i.key) && !inQueue(i.key)), any = new Set(all.filter(i => !inQueue(i.key)).map(i => i.key));
   pick.forEach(k => any.has(k) || pick.delete(k)); // nothing hidden stays selected
   const redo = () => { pick.clear(); made = null; draw(); };
   const top = head('Compress', 'The smaller copy keeps the date, caption, favorite mark and albums. The original goes to the trash only after the copy is checked.',
     el('label', {}, 'Show ', el('select', {onchange: e => { kind = e.target.value; redo(); }}, ...[['all', 'photos and videos'], ['photo', 'photos only'], ['video', 'videos only']].map(([v, t]) => el('option', {value: v, selected: kind === v}, t)))),
     el('label', {}, 'Quality ', el('select', {id: 'quality', onchange: e => { quality = e.target.value; redo(); }}, ...[['best', 'best, looks the same'], ['small', 'smaller files, some loss']].map(([v, t]) => el('option', {value: v, selected: quality === v}, t)))),
-    todo.length && proven ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
+    todo.length ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
     lost.length ? btn(`Select ${lost.length.toLocaleString()} failed`, () => { pick.clear(); lost.forEach(i => pick.add(i.key)); draw(); }) : null);
-  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : '', open: () => view(all, n, false), text: `${size(i.space)} to about ${size(i.after)}`,
-    buttons: [btn('Preview', () => preview(i)), btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'mark', {'aria-pressed': String(pick.has(i.key))})]}))),
+  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: {now: 'Compressing', waiting: 'In queue'}[inQueue(i.key)], open: () => view(all, n, false), text: `${size(i.space)} to about ${size(i.after)}`,
+    buttons: [btn('Preview', () => preview(i), '', {disabled: working}), queueButton(i) || btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'mark', {'aria-pressed': String(pick.has(i.key))})]}))),
   ...[all.length ? more(all.length) : empty(`Nothing of ${limit} MB or more is worth compressing.`)].filter(Boolean));
   // While the limit is being moved, only the list changes, so the slider stays in hand.
   if (live && $('biglist')) { $('main').firstElementChild.replaceWith(top); $('biglist').replaceWith(list); menu(); dock(); keep(); } else $('main').replaceChildren(top, room(), list);
@@ -420,12 +460,19 @@ async function trashView() {
   $('main').replaceChildren(h, el('div', {className: 'grid'}, ...bin.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : '', open: () => view(bin, n, false), text: day(i), buttons: [btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'mark', {'aria-pressed': String(pick.has(i.key))})]}))), ...[bin.length ? more(bin.length) : empty('The trash is empty.')].filter(Boolean));
 }
 function dock() {
-  const d = $('dock'), keys = [...(tab === 'similar' ? drop : pick)], list = keys.map(k => lib.get(k) || bin?.find(i => i.key === k)).filter(Boolean);
-  d.hidden = !ready || !list.length || working; // while working, progress is in the header
+  const d = $('dock'), more = tab === 'similar' ? [...pick].map(k => lib.get(k)).filter(Boolean) : []; // picked for compressing, next to the delete marks
+  if (ready && more.length && (!working || Q.on)) {
+    const gone = Q.on ? [] : [...drop].filter(k => lib.has(k));
+    d.hidden = false;
+    return d.replaceChildren(el('span', {}, `${count(more.length, 'item')}, saves about ${size(more.reduce((n, i) => n + i.saves, 0))}`), btn(Q.on || Q.list.length ? 'Add to queue' : 'Compress and replace', () => compress(more.map(i => i.key)), 'go'),
+      ...(gone.length ? [btn(`Delete ${gone.length}`, () => { if (gone.length < 20 || confirm(`Move ${gone.length} items to ${where()}?`)) remove(gone); }, 'del')] : []), btn('Clear', () => { pick.clear(); if (!Q.on) drop.clear(); draw(); }, 'plain'));
+  }
+  const keys = [...(tab === 'similar' ? drop : pick)], list = keys.map(k => lib.get(k) || bin?.find(i => i.key === k)).filter(Boolean);
+  d.hidden = !ready || !list.length || working && !(Q.on && tab === 'compress'); // while compressing, more can be added
   if (d.hidden) return;
   const sum = f => size(list.reduce((n, i) => n + (f(i) || 0), 0)), clear = btn('Clear', () => { drop.clear(); pick.clear(); draw(); }, 'plain');
-  if (tab === 'compress' && list.every(i => bad.has(i.key))) return d.replaceChildren(el('span', {}, `${count(list.length, 'failed item')}, ${sum(i => i.space)}`), btn('Try again', () => compress(keys), 'go', {disabled: !proven && list.length > 1}), btn(`Delete ${list.length}`, () => { if (list.length < 5 || confirm(`These are not copies of anything. Move ${list.length} items to ${where()}?`)) remove(keys); }, 'del'), clear);
-  if (tab === 'compress') { const wait = !proven && list.length > 1; return d.replaceChildren(el('span', {}, wait ? 'Try one first. After it works you can do many at once.' : `${count(list.length, 'item')}, saves about ${sum(i => i.saves)}`), btn('Compress and replace', () => compress(keys), 'go', {disabled: wait}), clear); }
+  if (tab === 'compress' && list.every(i => bad.has(i.key))) return d.replaceChildren(el('span', {}, `${count(list.length, 'failed item')}, ${sum(i => i.space)}`), btn('Try again', () => compress(keys), 'go'), btn(`Delete ${list.length}`, () => { if (list.length < 5 || confirm(`These are not copies of anything. Move ${list.length} items to ${where()}?`)) remove(keys); }, 'del', {disabled: working}), clear);
+  if (tab === 'compress') return d.replaceChildren(el('span', {}, `${count(list.length, 'item')}, saves about ${sum(i => i.saves)}`), btn(Q.on || Q.list.length ? 'Add to queue' : 'Compress and replace', () => compress(keys), 'go'), clear);
   if (tab === 'trash') return d.replaceChildren(btn(`Restore ${count(list.length, 'item')}`, () => change('Restoring', async () => { await g.restore(list.map(i => i.dedup)); pick.clear(); bin = null; ready = true; toast('Restored. Press Rescan to see them in the lists.'); }), 'go'), clear);
   d.replaceChildren(el('span', {}, `${count(list.length, 'item')}, ${sum(i => i.space)}`), btn(`Delete ${list.length}`, () => { if (list.length < 20 || confirm(`Move ${list.length} items to ${where()}?`)) remove(keys); }, 'del'), tab === 'similar' ? null : btn(showIgnored ? 'Stop ignoring' : `Ignore ${list.length}`, () => ignore(keys)), clear);
   [...d.childNodes].forEach(c => c.nodeType === 3 && c.remove());
@@ -436,7 +483,7 @@ let V = null, z = {k: 1, x: 0, y: 0};
 function view(list, n, many) { V = {list, n, many, tab}; z = {k: 1, x: 0, y: 0}; if (!$('view').open) $('view').showModal(); paint(true); }
 async function preview(i) {
   scrollTo(0, 0);
-  await change('Making a preview', async () => { try { const m = await prepare(i, (t, part) => job(i, t, part, 1, 1, 0, true)); V = {list: [i], n: 0, tab, pair: m}; z = {k: 1, x: 0, y: 0}; $('view').showModal(); paint(true); } catch (e) { if (!(e instanceof Skip)) throw e; bad.set(i.key, e.message); } });
+  await change('Making a preview', async () => { try { const m = await prepare(i, (t, part) => job(i, t, part, true), quality); V = {list: [i], n: 0, tab, pair: m}; z = {k: 1, x: 0, y: 0}; $('view').showModal(); paint(true); } catch (e) { if (!(e instanceof Skip)) throw e; bad.set(i.key, e.message); } });
   if (!V && bad.has(i.key)) toast(bad.get(i.key));
 }
 function move() { document.querySelectorAll('#stage img').forEach(m => { m.style.transform = `translate(${z.x}px,${z.y}px) scale(${z.k})`; }); $('zoom') && ($('zoom').textContent = Math.round(z.k * 100) + '%'); if (z.k > 1.4) sharpen(); }
@@ -475,9 +522,9 @@ function paint(fresh) {
   if (V.pair) a.push(btn('Compress and replace', () => { $('view').close(); compress([one.key]); }, 'go'));
   else if (V.list.length > 1) a.push(btn('Previous', () => turn(-1)), el('div', {className: 'strip'}, ...V.list.slice(Math.max(0, V.n - 12), V.n + 13).map(i => { const m = el('img', {alt: ''}); picture(i, 800).then(u => { m.src = u; }, () => {}); return btn(m, () => { V.n = V.list.indexOf(i); paint(true); }, picked.includes(i) ? 'x' : '', {'aria-current': String(i === one), 'aria-label': i.name}); })), btn('Next', () => turn(1)));
   if (set && picked.length) a.push(btn(`Delete ${picked.length}, keep ${V.list.length - picked.length}`, () => remove(picked.map(i => i.key)), 'del', {disabled: working}));
-  if (set && !V.many && shrinks(one)) a.push(btn(`Compress to ${size(one.after)}`, () => { $('view').close(); compress([one.key]); }, '', {disabled: working}));
+  if (set && !V.many && (inQueue(one.key) || shrinks(one))) a.push(queueButton(one) || btn(`Compress to ${size(one.after)}`, () => { $('view').close(); compress([one.key]); }, '', {disabled: working && !Q.on}));
   if (V.tab === 'poor' || V.tab === 'screens') a.push(btn(showIgnored ? 'Stop ignoring' : 'Ignore', () => ignore([one.key])));
-  if (V.tab === 'compress' && !V.pair) a.push(btn('Preview smaller copy', () => { $('view').close(); preview(one); }, 'go'));
+  if (V.tab === 'compress' && !V.pair) a.push(btn('Preview smaller copy', () => { $('view').close(); preview(one); }, 'go', {disabled: working}));
   $('vbar').replaceChildren(...a); move();
 }
 function turn(n) { V.n = (V.n + n + V.list.length) % V.list.length; paint(!V.many); }
@@ -489,7 +536,7 @@ $('view').onkeydown = e => {
   else if (e.key.toLowerCase() === 'x' || e.key === 'Delete') { const k = V.list[V.n].key; if (V.tab === 'similar') mark(V.list, k); else if (V.tab === 'poor' || V.tab === 'screens') flip(k); }
 };
 addEventListener('beforeunload', e => { if (working) e.preventDefault(); });
-globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, rust: useRust.on}; }, V: () => V,
+globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, queue: Q, rust: useRust.on}; }, V: () => V,
   useFolder(root) { localStorage.source = 'folder'; g = new Local(root); return scan(); }}; // for tests: any directory handle, such as the private one from navigator.storage
 sizePics();
 // After a refresh, carry on where it was. A folder needs its permission still in place.

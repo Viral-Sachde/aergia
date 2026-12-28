@@ -91,8 +91,9 @@ crisp face on a soft background stays out of the blurry pile. The
 - One photo of every similar group always stays, and is checked to exist first.
 - Compressing in Google Photos uploads the smaller copy, carries over date, caption, favourite mark
   and albums, compares the picture, and trashes the original last. In a folder, the original goes to
-  the trash first and comes straight back if the copy cannot be written and read back. One has to
-  work before many can be done at once.
+  the trash first and comes straight back if the copy cannot be written and read back.
+- Photos to compress wait in a queue and run one at a time. More can be added, or taken out, while it
+  runs. Until one has worked, any failure stops the queue, and the rest wait for Continue.
 - Deleting one photo of a stack checks that the others stay, and restores them if not.
 - Left alone: live and motion photos, HDR photos and videos, items in shared albums, photos that are
   not JPEG, and items that do not use your storage.
