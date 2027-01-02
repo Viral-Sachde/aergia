@@ -27,14 +27,14 @@ def jpg(im, q=90, **k):
     b = io.BytesIO(); im.save(b, "JPEG", quality=q, **k); return b.getvalue()
 
 
-def add(key, data, name, dur=0, t=None, **k):
+def add(key, data, name, dur=0, t=None, shows=None, **k):  # shows: the same picture in a format this script can open
     if dur:
         open(D + "/v.mp4", "wb").write(data)
         fr = subprocess.run(["ffmpeg", "-v", "error", "-i", D + "/v.mp4", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True).stdout
         im = Image.open(io.BytesIO(fr))
     else:
         from PIL import ImageOps
-        im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(shows or data)))
     ITEMS[key] = dict(key=key, data=data, im=im.convert("RGB"), name=name, dur=dur, t=t or T0 + len(ITEMS) * 86400000, tz=19800000,
                       dedup="d" + hashlib.sha1(data + key.encode()).hexdigest()[:20], fav=False, text="", albums=[], live=False, owned=True, arch=False, **k)
     return ITEMS[key]
@@ -56,6 +56,18 @@ add("VID", open(D + "/src.mp4", "rb").read(), "v.mp4", dur=5000)
 for n in (1, 2, 3):  # a stack of photos that do not look alike; only S1 is in the library list
     add("S%d" % n, jpg(scene(19 + n, 1200, 800)), "s%d.jpg" % n, t=T0 - 5 * 86400000 - n)["stack"] = "st_1"
 
+
+if os.environ.get("FORMATS"):  # an iPhone photo, a live one, a plain PNG, a see-through PNG, and a format that is left alone
+    P3 = open("/System/Library/ColorSync/Profiles/Display P3.icc", "rb").read()
+    x = Image.Exif(); x[274], x[271], x[272] = 6, "Apple", "iPhone 12"; x[0x8769] = {36867: "2022:01:02 03:04:05"}; x[0x8825] = {1: "N", 2: (10.0, 20.0, 30.0)}
+    def heic(seed):
+        j = jpg(scene(seed, 4032, 3024), 97, exif=x.tobytes(), icc_profile=P3); open(D + "/h.jpg", "wb").write(j)
+        subprocess.run(["sips", "-s", "format", "heic", "-s", "formatOptions", "90", D + "/h.jpg", "--out", D + "/h.heic"], check=True, capture_output=True)
+        return open(D + "/h.heic", "rb").read(), j
+    def png(im, **k): b = io.BytesIO(); im.save(b, "PNG", **k); return b.getvalue()
+    h, j = heic(41); add("H1", h, "IMG_1.HEIC", shows=j).update(fav=True, text="From the phone", albums=["AL"]); h, j = heic(42); add("H2", h, "IMG_2.HEIC", shows=j)["live"] = True
+    add("P1", png(scene(43, 1600, 1200), icc_profile=P3), "drawing.png"); c = scene(44, 1600, 1200).convert("RGBA"); c.putpixel((5, 900), (0, 0, 0, 0)); add("P2", png(c), "cutout.png")
+    b = io.BytesIO(); scene(45, 1600, 1200).save(b, "WEBP", lossless=True, method=0); add("W1", b.getvalue(), "web.webp")
 
 for n in range(int(os.environ.get("BULK", 0))):  # speed test: many items sharing a few pictures
     src = ITEMS[["A1", "B1", "BLUR", "SHOT"][n % 4]]

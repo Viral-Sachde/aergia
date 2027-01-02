@@ -161,10 +161,13 @@ try {
   // Just under the limit: never far below it, never above it, and nothing that fits loses pixels it did not have to.
   await ev("aergia.aim('fit');0"); const todo = JSON.parse(await S('JSON.stringify(S.big().map(i=>[i.key,i.w,i.h,i.size]))')), cap = await S('S.limit*1048576'); await shot('fit');
   await click('Select all'); await click('Compress and replace', '#dock'); await idle(); const made = [];
-  for (const [k, w, h, was] of todo) { const n = await fileSize(k), [W, H] = JSON.parse(await S(`JSON.stringify([S.lib.get('${k}').w,S.lib.get('${k}').h])`)); made.push({k, was, n, full: w * h === W * H, px: `${w}x${h} to ${W}x${H}`}); }
-  ok(`just under ${(cap / 1048576)} MB: ` + made.map(f => `${f.k} ${(f.was / 1048576).toFixed(2)} to ${(f.n / 1048576).toFixed(2)} (${f.px})`).join(', '), made.length >= 2 && made.every(f => f.n < cap && f.n > cap * .8) && !await err());
+  for (const [from, w, h, was] of todo) { const k = from.replace(/png$/, 'jpg'), n = await fileSize(k), [W, H] = JSON.parse(await S(`JSON.stringify([S.lib.get('${k}').w,S.lib.get('${k}').h])`)); made.push({k, was, n, full: w * h === W * H, px: `${w}x${h} to ${W}x${H}`}); }
+  ok(`just under ${(cap / 1048576)} MB: ` + made.map(f => `${f.k} ${(f.was / 1048576).toFixed(2)} to ${(f.n / 1048576).toFixed(2)} (${f.px})`).join(', '), made.length >= 2 && made.every(f => f.n < cap && (f.n > cap * .8 || /Screenshot/.test(f.k))) && !await err());
   ok('nothing that can be compressed is left over the limit', await S('S.big().length') === 0); await shot('fit-done');
-  await click('Undo', '#toast'); await idle(); ok('undo after that', (await Promise.all(todo.map(([k]) => fileSize(k)))).every((n, i) => n === todo[i][3]) && !await err()); await ev("aergia.aim('best');0");
+  const shotAt = "Screenshot_20240101", dayWas = await S(`S.lib.get('${shotAt}.jpg').t`), dayNow = await ev(`(async()=>{const g=aergia.state.g;return (await g.item('${shotAt}.jpg',await g.handle('${shotAt}.jpg'))).t})()`);
+  // Dates inside photos are the clock on the wall, file dates are a moment in time.
+  ok(`a PNG becomes a JPEG with the right name and keeps its date: ${dayWas} ${dayNow}`, await exists(shotAt + '.jpg') && !await exists(shotAt + '.png') && await exists(`.aergia-trash/${shotAt}.png`) && Math.abs(dayWas - new Date(dayWas).getTimezoneOffset() * 60000 - dayNow) < 1001);
+  await click('Undo', '#toast'); await idle(); ok('undo gives the PNG its place back', await exists(shotAt + '.png') && !await exists(shotAt + '.jpg') && await S(`S.lib.has('${shotAt}.png')&&!S.lib.has('${shotAt}.jpg')`)); ok('undo after that', (await Promise.all(todo.map(([k]) => fileSize(k)))).every((n, i) => n === todo[i][3]) && !await err()); await ev("aergia.aim('best');0");
 
   // The same from Similar, next to the delete marks.
   await click('Similar', '#nav'); await mark('big.jpg').then(() => ok('a photo that is not in a group is not here', false), () => {});

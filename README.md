@@ -102,11 +102,14 @@ tiles decide, so a crisp face on a soft background stays out of the blurry pile.
 - Deleting one photo of a stack checks that the others stay, and restores them if not.
 - Compress makes photos just under the chosen size limit by default, with the highest quality that fits. Very
   large photos get fewer pixels instead of a rougher picture. Best quality and smallest files are still there.
+- iPhone photos (HEIC) and PNGs become JPEGs, with the date, place, camera and colours kept. An iPhone photo loses
+  its extra HDR brightness. HEIC works for Google Photos, not yet for folders, because browsers cannot show it.
+  HEIC is read by libheif (LGPL 3, `src/vendor/libheif-LICENSE`, from the unchanged npm package libheif-js 1.23.7).
 - Compress says how many files over the size limit it does not offer and why, and can show them.
 - Ignored photos are remembered and stay away, also after a rescan: one photo, a few of a group, or the whole
   group. Show ignored brings them back.
-- Left alone: live and motion photos, HDR photos and videos, items in shared albums, photos that are
-  not JPEG, and items that do not use your storage.
+- Left alone: live and motion photos, HDR photos and videos, items in shared albums, see-through or
+  moving PNGs, formats other than JPEG, PNG and HEIC, and items that do not use your storage.
 - If Google changes its answers, Aergia stops instead of guessing. It uses requests that the Google
   Photos website makes itself; Google does not document or support them.
 

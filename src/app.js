@@ -271,14 +271,14 @@ function shrinks(i) {
 const retry = () => bad.forEach((m, k) => /^It cannot get/.test(m) && bad.delete(k));
 // What to ask the compressor for. A video cannot be squeezed under a photo's limit, so it gets best quality.
 const how = (i, level = quality) => level !== 'fit' ? level : i.dur ? 'best' : `fit:${limit}`;
-const guess = (i, level = quality) => level === 'fit' && !i.dur ? Math.round(limit * MB * 0.96) : predict(i, how(i, level));
+const guess = (i, level = quality) => level === 'fit' && !i.dur ? Math.round(Math.min(limit * MB * 0.96, /\.png$/i.test(i.name) ? i.w * i.h * 0.45 : Infinity)) : predict(i, how(i, level));
 function leftOut(i, level = quality) {
   const fit = level === 'fit' && !i.dur;
   // "Smaller files" never leaves more than 16 megapixels, so a bigger photo has not been through it yet.
   if (!fit && tight.has(i.key) && !(level === 'small' && !i.dur && i.w * i.h > 17e6)) return 'Already compressed';
   if (!(i.space > 0)) return 'Takes none of your storage';
   if (i.live) return 'Live photo';
-  if (!i.dur && !/\.jpe?g$/i.test(i.name)) return 'Not a JPEG';
+  if (!i.dur && !/\.(jpe?g|png|hei[cf])$/i.test(i.name)) return 'Not a JPEG, PNG or HEIC';
   if (fit) return i.space < limit * MB ? `Already under ${limit} MB` : tried.has(`${i.key}@${how(i)}`) ? 'Cannot get that small and look good' : '';
   if (i.dur && level === 'fit') level = 'best';
   const after = predict(i, level), little = n => !(i.space - n > (i.dur ? 1e7 : 2e5) && i.space - n > i.space * 0.2);
@@ -392,7 +392,7 @@ async function runQueue() {
     Q.now.clear(); made = null; broke ??= trouble;
     const saved = Q.saved; Q.on = Q.stop = false;
     if (done.length || !broke) toast(!done.length && lost.length === 1 ? `Not compressed. ${bad.get(lost[0])}` : `${count(done.length, 'item')} compressed, ${size(saved)} saved${lost.length ? `. ${lost.length} not compressed, see the notes under them` : ''}`, done.length ? () => change('Bringing the originals back', async () => {
-      if (g.local) { await g.restore(done.map(([o]) => o.dedup)); done.forEach(([o]) => { lib.set(o.key, o); tight.delete(o.key); }); await save(); } else {
+      if (g.local) { await g.restore(done.map(([o]) => o.dedup)); const made = done.filter(([o, f]) => f.key !== o.key); await g.trash(made.map(([, f]) => f.key)); made.forEach(([o, f]) => { lib.delete(f.key); tight.delete(f.key); swap(f.key, o.key); }); done.forEach(([o]) => { lib.set(o.key, o); tight.delete(o.key); }); await save(); } else {
       await g.restore(done.map(([o]) => o.dedup)); done.forEach(([o]) => lib.set(o.key, o));
       await g.trash(done.map(([, f]) => f.dedup)); done.forEach(([o, f]) => { lib.delete(f.key); swap(f.key, o.key); }); await save(); } freed -= saved; bin = null; toast('Originals restored');
     }) : null);
@@ -535,7 +535,7 @@ function shrinkView(live = false) {
   const rest = others(), why = new Map(); rest.forEach(i => why.set(leftOut(i), (why.get(leftOut(i)) || 0) + 1));
   if (!rest.length) aside = false;
   const could = quality === 'fit' ? 0 : rest.filter(i => !leftOut(i, 'fit')).length;
-  const words = [...why].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${n.toLocaleString()} ${w.toLowerCase().replace('jpeg', 'JPEG')}`).join(', ');
+  const words = [...why].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${n.toLocaleString()} ${w.toLowerCase().replace('jpeg, png or heic', 'JPEG, PNG or HEIC')}`).join(', ');
   const line = rest.length ? el('div', {className: 'aside'}, el('p', {}, el('strong', {}, `${rest.length.toLocaleString()} more of ${limit} MB or more ${rest.length === 1 ? 'is' : 'are'} not offered: `), `${words}.${could ? ` ${could.toLocaleString()} of them can be made just under ${limit} MB.` : ''}`),
     could ? btn(`Make them just under ${limit} MB`, () => { quality = 'fit'; aside = false; shown = 40; redo(); }) : null, btn(aside ? 'Back to the list' : 'Show them', () => { aside = !aside; shown = 40; pick.clear(); draw(); })) : null;
   const list = aside ? el('div', {id: 'biglist'}, line, el('div', {className: 'grid'}, ...rest.slice(0, shown).map((i, n) => tile(i, {open: () => view(rest, n, false), text: size(i.space || i.size), note: leftOut(i), buttons: []}))), ...[more(rest.length)].filter(Boolean))

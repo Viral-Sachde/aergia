@@ -237,7 +237,8 @@ export function predict(i, level = 'best') {
     const p = best ? i.w * i.h : Math.min(i.w * i.h, 2073600);
     return Math.round(((best ? 10e6 : 5e6) * (p / 2073600) ** 0.75 + 128000) * i.dur / 8000);
   }
-  const px = i.w * i.h;
-  if (best) return Math.round(Math.exp(-1.156 + 0.263 * Math.log(i.size / px)) * px);
-  return Math.round(Math.exp(-1.693 + 0.435 * Math.log(i.size / px)) * Math.min(px, 16e6));
+  // A HEIC holds about as much as a JPEG of twice its size. A PNG is big however little is in it.
+  const px = i.w * i.h, size = /\.hei[cf]$/i.test(i.name) ? i.size * 1.8 : /\.png$/i.test(i.name) ? Math.min(i.size, px * 0.5) : i.size;
+  if (best) return Math.round(Math.exp(-1.156 + 0.263 * Math.log(size / px)) * px);
+  return Math.round(Math.exp(-1.693 + 0.435 * Math.log(size / px)) * Math.min(px, 16e6));
 }

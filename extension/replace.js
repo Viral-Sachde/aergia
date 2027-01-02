@@ -1,8 +1,8 @@
 // Replaces one item with a smaller copy. The original is trashed last, and only
 // after the copy is confirmed to look right and to carry everything over.
-import {samePicture} from './look.js?v=7c90450b';
-import {photo, video, target, Skip} from './shrink.js?v=7c90450b';
-import {sleep, patient, SlowDown} from './google.js?v=7c90450b';
+import {samePicture} from './look.js?v=46051c22';
+import {photo, video, target, typeOf, Skip} from './shrink.js?v=46051c22';
+import {sleep, patient, SlowDown} from './google.js?v=46051c22';
 
 export async function make(g, i, say, level) {
   const o = await g.info(i.key);
@@ -11,11 +11,11 @@ export async function make(g, i, say, level) {
   if (o.albums.some(a => a.shared)) throw new Skip('This is in a shared album, so it was left alone.');
   say('Downloading');
   const got = await g.original(i, o, p => say('Downloading', p));
-  const src = i.dur ? got : new Blob([got], {type: 'image/jpeg'}); // downloads can arrive without a picture type
+  const src = i.dur ? got : new Blob([got], {type: typeOf(new Uint8Array(await got.slice(0, 16).arrayBuffer())) || 'image/jpeg'}); // downloads can arrive without a picture type
   say('Compressing');
-  const r = await (i.dur ? video(src, p => say('Compressing', p), level) : photo(src, level));
+  const r = await (i.dur ? video(src, p => say('Compressing', p), level) : photo(src, level, g.local ? i.t : 0));
   if (r.blob.size > o.size * (!i.dur && target(level) ? 0.98 : 0.8)) throw Object.assign(new Skip('It cannot get much smaller at this quality, so it was left as it is.'), {small: true});
-  return {...r, before: o, src};
+  return {...r, before: o, src: r.shown || src};
 }
 
 export async function replace(g, i, made, job, say, keep = []) {

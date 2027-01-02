@@ -34,6 +34,26 @@ try {
   const idle = async () => { await sleep(300); while (await ev('aergia.state.working')) await sleep(300); }, err = () => ev("document.getElementById('error').textContent"), mode = (k, v) => web(`/mode/${k}=${v}`);
   const S = x => ev('(()=>{const S=aergia.state;return ' + x + '})()');
 
+  if (process.env.FORMATS) { // FORMATS=1 node tests/e2e/run.mjs: HEIC and PNG, nothing else
+    await sleep(2500); await click('Scan'); await idle(); await click('Compress', '#nav');
+    const why = k => S(`S.leftOut(S.lib.get('${k}'))`), named = async k => Object.entries((await log()).items).find(([n, i]) => /^N/.test(n) && i.name.startsWith(k));
+    ok('HEIC and PNG are offered, live photos and WebP are not: ' + [await why('H2'), await why('W1')], await why('H1') === '' && await why('P1') === '' && await why('H2') === 'Live photo' && await why('W1') === 'Not a JPEG, PNG or HEIC');
+    await ev("(()=>{const i=aergia.state.big().findIndex(i=>i.key==='H1');[...document.querySelectorAll('#biglist .tile')][i].querySelector('.cap button').click()})();0"); await idle(); await sleep(1500);
+    ok('preview of a HEIC shows both pictures ' + await err(), await ev("(()=>{const m=[...document.querySelectorAll('#stage img')];return m.length===2&&m.every(i=>i.naturalWidth===3024&&i.naturalHeight===4032||i.naturalWidth>1000&&i.naturalHeight>i.naturalWidth)})()")); await shot('heic'); await click('Close', '#vtop');
+    await ev("aergia.compress(['H1','P1','P2']);0"); await idle(); const L = await log(), [hk, h] = await named('IMG_1') || [], [pk, p] = await named('drawing') || [];
+    ok(`both replaced: HEIC ${(L.items.H1.size / 1048576).toFixed(2)} to ${(h?.size / 1048576).toFixed(2)} MB, PNG ${(L.items.P1.size / 1048576).toFixed(2)} to ${(p?.size / 1048576).toFixed(2)} MB ${await err()}`, h && p && L.trash.sort().join() === 'H1,P1' && h.size < 1.5 * 1048576 && p.size < 1.5 * 1048576);
+    ok('names, date, caption, favorite and album carried over', h.name === 'IMG_1.jpg' && p.name === 'drawing.jpg' && h.t === L.items.H1.t && h.tz === L.items.H1.tz && h.fav && h.text === 'From the phone' && h.albums.join() === 'AL');
+    ok('a see-through PNG is left alone: ' + await S("S.bad.get('P2')"), await S("/see-through/.test(S.bad.get('P2'))"));
+    fs.writeFileSync(D + '/h-out.jpg', await web('/raw/' + hk)); fs.writeFileSync(D + '/p-out.jpg', await web('/raw/' + pk));
+    const inside = JSON.parse(execFileSync(ROOT + '/.venv/bin/python', ['-c', `import json;from PIL import Image
+r=[]
+for f in ('h-out.jpg','p-out.jpg'):
+    i=Image.open(f);e=i.getexif();r.append([i.format,i.size,e.get(272),e.get(274),e.get_ifd(0x8769).get(36867),str(e.get_ifd(0x8825).get(2)),i.info.get('icc_profile')==open('/System/Library/ColorSync/Profiles/Display P3.icc','rb').read()])
+print(json.dumps(r))`], {cwd: D}).toString());
+    ok('camera, date, place, colours and rotation are inside the copies: ' + JSON.stringify(inside), inside[0][0] === 'JPEG' && inside[0][1][0] < inside[0][1][1] && inside[0][2] === 'iPhone 12' && inside[0][3] === 1 && inside[0][4] === '2022:01:02 03:04:05' && /10.0, 20.0, 30.0/.test(inside[0][5]) && inside[0][6] && inside[1][6]);
+    await click('Undo', '#toast'); await idle(); ok('undo brings both originals back', (await log()).trash.every(k => /^N/.test(k)) && await S("S.lib.has('H1')&&S.lib.has('P1')") && !await err());
+    console.log(failed ? `${failed} FAILED` : 'ALL PASSED'); quit(failed ? 1 : 0); await new Promise(() => {});
+  }
   if (process.env.BULK) { // speed test: BULK=500 DELAY=0.3 node tests/e2e/run.mjs
     await sleep(2500); const t = Date.now(); await click('Scan'); let a = 0; while (await ev('aergia.state.working')) { await sleep(100); if (!a && /Looking/.test(await ev("document.getElementById('busytext').textContent"))) a = Date.now(); }
     console.log(`${await S('S.lib.size')} items, delay ${process.env.DELAY || 0}s: ${((Date.now() - a) / 1000).toFixed(1)}s looking and grouping, ${((Date.now() - t) / 1000).toFixed(1)}s in all ${await err()}`); 

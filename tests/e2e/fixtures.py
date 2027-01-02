@@ -32,7 +32,7 @@ scene(3).filter(ImageFilter.GaussianBlur(45)).save(D + "/blur.jpg", quality=90)
 scene(4, 1080, 2340).save(D + "/Screenshot_20240101.png")
 e = Image.Exif(); e[274] = 6; e[0x8769] = {36867: "2022:01:02 03:04:05"}
 scene(5, 6000, 4000).save(D + "/big.jpg", quality=98, exif=e.tobytes())  # stored sideways, shown upright
-scene(6, 1200, 900).save(D + "/single.webp", quality=90)
+scene(6, 1600, 1200).save(D + "/single.webp", lossless=True, method=0)  # big, and not a format that is compressed
 open(D + "/broken.jpg", "wb").write(b"\xff\xd8\xff\xe0 this is not a picture")
 open(D + "/notes.txt", "w").write("not a photo")
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30", "-f", "lavfi", "-i", "sine", "-t", "3",

@@ -3,11 +3,11 @@
 //
 // Nothing is ever destroyed here. "Delete" moves a file into .aergia-trash inside the
 // folder, compressing keeps the original there too, and "Empty trash" is the only way out.
-import {engine} from './engine.js?v=7c90450b';
-import {GoogleError} from './google.js?v=7c90450b';
-import {print} from './look.js?v=7c90450b';
+import {engine} from './engine.js?v=46051c22';
+import {GoogleError} from './google.js?v=46051c22';
+import {print} from './look.js?v=46051c22';
 import {Input, BlobSource, ALL_FORMATS} from './vendor/mediabunny.min.mjs';
-import {openDb} from './carry.js?v=7c90450b';
+import {openDb} from './carry.js?v=46051c22';
 
 const PICS = /\.(jpe?g|png|webp|gif|bmp|avif)$/i, VIDS = /\.(mp4|m4v|mov|webm)$/i;
 export const BIN = '.aergia-trash', NOTE = '.aergia.json';
@@ -21,7 +21,7 @@ let workers = null, jobId = 0;
 const waiting = new Map(), queue = [];
 function work(job) {
   if (workers === null) {
-    try { workers = Array.from({length: LANES}, () => { const w = new Worker(new URL('./thumbs.js?v=7c90450b', import.meta.url), {type: 'module'}); w.busy = false; w.onmessage = e => { w.busy = false; const p = waiting.get(e.data.id); if (!p) return; clearTimeout(p.timer); waiting.delete(e.data.id); e.data.error ? p.no(new Error(e.data.error)) : p.ok(e.data); next(); }; w.onerror = e => broken(e); return w; }); } catch (e) { workers = []; }
+    try { workers = Array.from({length: LANES}, () => { const w = new Worker(new URL('./thumbs.js?v=46051c22', import.meta.url), {type: 'module'}); w.busy = false; w.onmessage = e => { w.busy = false; const p = waiting.get(e.data.id); if (!p) return; clearTimeout(p.timer); waiting.delete(e.data.id); e.data.error ? p.no(new Error(e.data.error)) : p.ok(e.data); next(); }; w.onerror = e => broken(e); return w; }); } catch (e) { workers = []; }
   }
   if (!workers.length) return inline(job);
   return new Promise((ok, no) => { queue.push({...job, id: ++jobId, ok, no}); next(); });
@@ -244,22 +244,29 @@ export class Local {
 
   // Puts the smaller copy in place of the original. The original goes to the trash first,
   // and comes straight back if the copy cannot be written.
+  // A compressed PNG becomes a JPEG, so its name has to say so. Never the name of a file that is already there.
+  async jpegPath(path) {
+    if (/\.jpe?g$/i.test(path)) return path;
+    const stem = path.replace(/\.[^./]*$/, '');
+    for (let n = 1; ; n++) { const p = `${stem}${n > 1 ? ' ' + n : ''}.jpg`; if (!await this.exists(p)) return p; }
+  }
   async replace(i, made, say) {
     say('Uploading');
     const kept = await this.binPath(i.key);
     await this.move(i.key, kept);
     this.binOf.set(i.key, kept);
+    const to = i.dur ? i.key : await this.jpegPath(i.key);
     try {
-      const [dir, name] = await this.place(i.key), h = await dir.getFileHandle(name, {create: true}), w = await h.createWritable();
+      const [dir, name] = await this.place(to), h = await dir.getFileHandle(name, {create: true}), w = await h.createWritable();
       await w.write(made.blob); await w.close();
       say('Checking');
       const f = await h.getFile();
       if (f.size !== made.blob.size) throw new GoogleError('The smaller copy was not written completely.');
       if (!i.dur) { const b = await createImageBitmap(f); const ok = b.width === made.w && b.height === made.h; b.close(); if (!ok) throw new GoogleError('The smaller copy could not be read back.'); }
       say('Finishing');
-      return {key: i.key, dedup: i.key, name, w: made.w, h: made.h, size: f.size, space: f.size, mtime: f.lastModified};
+      return {key: to, dedup: to, name, w: made.w, h: made.h, size: f.size, space: f.size, mtime: f.lastModified};
     } catch (e) {
-      const [dir, name] = await this.place(i.key); await dir.removeEntry(name).catch(() => {});
+      const [dir, name] = await this.place(to); await dir.removeEntry(name).catch(() => {});
       await this.move(kept, i.key).catch(() => {});
       throw e instanceof GoogleError ? e : new GoogleError(`Could not save the smaller copy (${e.message}). The original is back in place.`);
     }
