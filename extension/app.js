@@ -416,8 +416,10 @@ function mark(list, k) {
   if (drop.has(k)) drop.delete(k); else { if (list.every(i => i.key === k || drop.has(i.key))) return toast('One photo in each group has to stay.'); drop.add(k); pick.delete(k); Q.list = Q.list.filter(q => q.key !== k); }
   draw();
 }
+// The round check button on a photo. It sits in the corner, so it stays in place however small the photo is.
+const corner = (i, why) => { const on = pick.has(i.key); return btn('', () => flip(i.key), 'corner', {'aria-pressed': String(on), 'aria-label': `${why} ${i.name || 'photo'}`, title: on ? 'Selected' : why}); };
 function tile(i, o) {
-  return el('div', {className: 'tile ' + (o.cls || '')}, btn(img(i), o.open, 'open', {'aria-label': `View ${i.name}`}), o.badge ? el('span', {className: 'badge'}, o.badge) : null, i.dur ? el('span', {className: 'badge r'}, `${Math.floor(i.dur / 60000)}:${String(Math.round(i.dur / 1000) % 60).padStart(2, '0')}`) : null,
+  return el('div', {className: 'tile ' + (o.cls || '')}, btn(img(i), o.open, 'open', {'aria-label': `View ${i.name}`}), o.badge ? el('span', {className: 'badge'}, o.badge) : null, o.pick ? corner(i, o.pick) : null, i.dur ? el('span', {className: 'badge r'}, `${Math.floor(i.dur / 60000)}:${String(Math.round(i.dur / 1000) % 60).padStart(2, '0')}`) : null,
     el('div', {className: 'cap'}, el('span', {}, o.text), ...o.buttons, bad.has(i.key) ? el('span', {className: 'err'}, bad.get(i.key)) : null));
 }
 function similar() {
@@ -437,7 +439,7 @@ function similar() {
       here ? btn('Stop keeping', () => { const go = new Set(list.map(i => i.key)); keepAll = keepAll.map(q => q.filter(x => !go.has(x))).filter(q => q.length); draw(); })
         : btn('Keep all', () => { const mine = list.map(i => i.key); keepAll.push(mine); mine.forEach(q => drop.delete(q)); draw(); toast('Kept. This group will not be suggested again.', () => { keepAll = keepAll.filter(q => q !== mine); draw(); }); })),
     el('div', {className: 'row'}, ...list.map((i, n) => tile(i, {cls: drop.has(i.key) ? 'off' : pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: n === 0 ? 'Best' : !here && k.has(i.key) ? 'You kept this' : copyOf(s, i) ? 'Same picture' : '', open: () => view(list, n, false),
-      text: `${size(i.size)}, ${i.w} x ${i.h}`, buttons: [queueButton(i) || (!drop.has(i.key) && shrinks(i) ? btn(`Compress to ${size(i.after)}`, () => compress([i.key]), '', {disabled: working && !Q.on}) : null), can.has(i.key) ? btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'choose', {'aria-pressed': String(pick.has(i.key)), title: 'Select to compress'}) : null, btn(drop.has(i.key) ? 'Will be deleted' : 'Delete', () => mark(list, i.key), 'mark kill', {'aria-pressed': String(drop.has(i.key))})]}))))),
+      pick: can.has(i.key) && 'Select to compress', text: `${size(i.size)}, ${i.w} x ${i.h}`, buttons: [queueButton(i) || (!drop.has(i.key) && shrinks(i) ? btn(`Compress to ${size(i.after)}`, () => compress([i.key]), '', {disabled: working && !Q.on}) : null), btn(drop.has(i.key) ? 'Will be deleted' : 'Delete', () => mark(list, i.key), 'mark kill', {'aria-pressed': String(drop.has(i.key))})]}))))),
   ...[all.length ? more(all.length) : empty('No similar photos left.')].filter(Boolean));
 }
 // What a photo that is in the queue shows in place of its usual button.
@@ -452,8 +454,8 @@ function shrinkView(live = false) {
     el('label', {}, 'Quality ', el('select', {id: 'quality', onchange: e => { quality = e.target.value; redo(); }}, ...[['best', 'best, looks the same'], ['small', 'smaller files, some loss']].map(([v, t]) => el('option', {value: v, selected: quality === v}, t)))),
     todo.length ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
     lost.length ? btn(`Select ${lost.length.toLocaleString()} failed`, () => { pick.clear(); lost.forEach(i => pick.add(i.key)); draw(); }) : null);
-  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: {now: 'Compressing', waiting: 'In queue'}[inQueue(i.key)], open: () => view(all, n, false), text: `${size(i.space)} to about ${size(i.after)}`,
-    buttons: [btn('Preview', () => preview(i), '', {disabled: working}), queueButton(i) || btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'mark', {'aria-pressed': String(pick.has(i.key))})]}))),
+  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: {now: 'Compressing', waiting: 'In queue'}[inQueue(i.key)], open: () => view(all, n, false), text: `${size(i.space)} to ${size(i.after)}`,
+    buttons: [btn('Preview', () => preview(i), '', {disabled: working}), queueButton(i) || null], pick: !inQueue(i.key) && 'Select to compress'}))),
   ...[all.length ? more(all.length) : empty(`Nothing of ${limit} MB or more is worth compressing.`)].filter(Boolean));
   // While the limit is being moved, only the list changes, so the slider stays in hand.
   if (live && $('biglist')) { $('main').firstElementChild.replaceWith(top); $('biglist').replaceWith(list); menu(); dock(); keep(); } else $('main').replaceChildren(top, room(), list);
@@ -492,7 +494,7 @@ async function trashView() {
   $('main').replaceChildren(h, empty('Loading'));
   try { bin ??= await g.trashed(4); } catch (e) { return fail(e); }
   if (tab !== 'trash') return;
-  $('main').replaceChildren(h, el('div', {className: 'grid'}, ...bin.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : '', open: () => view(bin, n, false), text: day(i), buttons: [btn(pick.has(i.key) ? 'Selected' : 'Select', () => flip(i.key), 'mark', {'aria-pressed': String(pick.has(i.key))})]}))), ...[bin.length ? more(bin.length) : empty('The trash is empty.')].filter(Boolean));
+  $('main').replaceChildren(h, el('div', {className: 'grid'}, ...bin.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : '', open: () => view(bin, n, false), text: day(i), pick: 'Select', buttons: []}))), ...[bin.length ? more(bin.length) : empty('The trash is empty.')].filter(Boolean));
 }
 function dock() {
   const d = $('dock'), more = tab === 'similar' ? [...pick].map(k => lib.get(k)).filter(Boolean) : []; // picked for compressing, next to the delete marks

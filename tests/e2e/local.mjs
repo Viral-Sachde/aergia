@@ -47,7 +47,7 @@ try {
   const idle = async () => { await sleep(200); while (await ev('aergia.state.working')) await sleep(100); };
   const err = () => ev("document.getElementById('error').textContent");
   const click = (t, scope = 'body') => ev(`(()=>{const b=[...document.querySelectorAll('${scope} button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(t)})&&!b.disabled&&b.offsetParent!==null);if(!b)throw Error('no button '+${JSON.stringify(t)});b.click()})()`);
-  const press = (k, t) => ev(`(()=>{const o=[...document.querySelectorAll('.tile')].find(t=>t.querySelector('img')?.item?.key===${JSON.stringify(k)});if(!o)throw Error('no tile ${k}');const b=[...o.querySelectorAll('.cap button')].find(b=>b.textContent.startsWith(${JSON.stringify(t)}));if(!b)throw Error('no ${t} on ${k}');b.click()})()`);
+  const press = (k, t) => ev(`(()=>{const o=[...document.querySelectorAll('.tile')].find(t=>t.querySelector('img')?.item?.key===${JSON.stringify(k)});if(!o)throw Error('no tile ${k}');const b=[...o.querySelectorAll('.cap button,.corner')].find(b=>(b.title||b.textContent).startsWith(${JSON.stringify(t)}));if(!b)throw Error('no ${t} on ${k}');b.click()})()`);
   // The folder: OPFS/pics. Files are fetched from the test server and written in.
   const folder = `(async()=>{const o=await navigator.storage.getDirectory();return o.getDirectoryHandle('pics',{create:true})})()`;
   const exists = p => ev(`(async()=>{let d=await ${folder};const parts=${JSON.stringify(p)}.split('/'),f=parts.pop();try{for(const x of parts)d=await d.getDirectoryHandle(x);await d.getFileHandle(f);return true}catch(e){return false}})()`);
@@ -115,7 +115,7 @@ try {
   ok('compress list: ' + await S("S.big().map(i=>i.key).join()"), await S("S.big().some(i=>i.key==='big.jpg')"));
   await shot('compress');
   const before = await fileSize('big.jpg');
-  await ev("(()=>{const i=aergia.state.big().findIndex(i=>i.key==='big.jpg');document.querySelectorAll('#biglist .tile')[i].querySelector('.mark').click()})()");
+  await ev("(()=>{const i=aergia.state.big().findIndex(i=>i.key==='big.jpg');document.querySelectorAll('#biglist .tile')[i].querySelector('.corner').click()})()");
   await click('Compress and replace', '#dock'); await sleep(150);
   const steps = new Set(); while (await ev('aergia.state.working')) { steps.add(await ev("document.querySelector('#job .now')?.textContent.split(' ')[0]||''")); await sleep(60); }
   await shot('compressed');
@@ -129,7 +129,7 @@ try {
   await click('Similar', '#nav'); await press('trip/a-other.jpg', 'Delete'); await click('Delete 1', '#dock'); await idle();
   await click('Trash', '#nav'); await sleep(800); await shot('trash');
   ok('trash lists what was deleted: ' + await ev("document.querySelectorAll('.tile').length"), await ev("document.querySelectorAll('.tile').length") === 2);
-  await ev("[...document.querySelectorAll('.tile')].find(t=>t.querySelector('img').item.key.endsWith('a-other.jpg')).querySelector('.mark').click()");
+  await ev("[...document.querySelectorAll('.tile')].find(t=>t.querySelector('img').item.key.endsWith('a-other.jpg')).querySelector('.corner').click()");
   await click('Restore 1', '#dock'); await idle();
   ok('restore from the trash', await exists('trip/a-other.jpg') && !await exists('.aergia-trash/trip/a-other.jpg') && !await err());
   await click('Trash', '#nav'); await sleep(500); await click('Empty the trash'); await idle();
@@ -153,6 +153,11 @@ try {
   await click('Similar', '#nav'); await mark('big.jpg').then(() => ok('a photo that is not in a group is not here', false), () => {});
   await mark('b.jpg'); await press('trip/a-small.jpg', 'Delete');
   ok('Similar: picks and delete marks side by side: ' + await ev("document.getElementById('dock').textContent"), await ev("/^1 item, saves about.*Compress and replace.*Delete 1/.test(document.getElementById('dock').textContent)")); await shot('similar-pick');
+  const zoomTo = v => ev(`(()=>{const r=document.querySelector('.head input[type=range]');r.value=${v};r.dispatchEvent(new Event('input',{bubbles:true}))})()`), fits = () => ev("[...document.querySelectorAll('.tile')].every(t=>{const o=t.getBoundingClientRect();return [...t.querySelectorAll('.cap button,.cap span,.corner')].every(b=>{const r=b.getBoundingClientRect();return r.left>=o.left&&r.right<=o.right&&b.scrollWidth<=b.clientWidth+1})})");
+  await zoomTo(180); await sleep(300); ok('the smallest photos: nothing under them is cut off', await fits()); await shot('small-similar');
+  await ev("(()=>{const s=document.createElement('style');s.id='narrow';s.textContent='.row .tile img{width:135px!important}';document.head.append(s)})()"); await sleep(200); ok('nor under a small portrait photo', await fits()); await shot('small-portrait'); await ev("document.getElementById('narrow').remove()");
+  await ev("[...document.querySelectorAll('nav button')].find(b=>/Compress/.test(b.textContent)).click()"); await sleep(300); ok('and the same on Compress', await fits()); await shot('small-compress');
+  await ev("[...document.querySelectorAll('nav button')].find(b=>/Similar/.test(b.textContent)).click()"); await zoomTo(340); await mark('b.jpg').catch(() => {}); if (!await S("S.pick.has('b.jpg')")) await mark('b.jpg');
   await press('b.jpg', 'Delete'); ok('marking for deletion takes it out of the picks', await S('S.pick.size') === 0 && await S("S.drop.has('b.jpg')")); await press('b.jpg', 'Will be deleted');
   const able = await ev("+[...document.querySelectorAll('.head button')].find(b=>/to compress$/.test(b.textContent)).textContent.split(' ')[1]"); await click('Select ' + able + ' to compress'); const picked = JSON.parse(await S('JSON.stringify([...S.pick])'));
   await click('Compress and replace', '#dock'); await idle();
