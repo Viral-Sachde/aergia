@@ -2,22 +2,22 @@
 // Usage: node tests/e2e/run.mjs [folder for screenshots]
 import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net'; import path from 'node:path'; import https from 'node:https';
 import {spawn, execFileSync} from 'node:child_process';
-const ROOT = path.resolve(import.meta.dirname, '../..'), D = fs.mkdtempSync(os.tmpdir() + '/aergia-e2e-'), SHOTS = process.argv[2];
+const ROOT = path.resolve(import.meta.dirname, '../..'), D = fs.mkdtempSync(os.tmpdir() + '/aergia-e2e-'), SHOTS = process.argv[2], SLOT = Number(process.env.SLOT || 0); // SLOT: other ports, so two runs can go side by side
 const sh = c => execFileSync('/bin/sh', ['-c', c], {cwd: D, stdio: 'ignore'}), sleep = t => new Promise(r => setTimeout(r, t));
 let failed = 0; const ok = (m, v) => { console.log(v ? 'PASS' : 'FAIL', m); failed += !v; };
 fs.writeFileSync(D + '/x', 'subjectAltName=DNS:photos.google.com,DNS:*.googleusercontent.com\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n');
 sh('openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=aergia throwaway test" -addext basicConstraints=critical,CA:TRUE -addext keyUsage=keyCertSign && openssl req -newkey rsa:2048 -nodes -keyout k.pem -out l.csr -subj /CN=photos.google.com && openssl x509 -req -in l.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile x -out c.pem');
 fs.mkdirSync(D + '/prof');
-fs.writeFileSync(D + '/prof/user.js', ['"network.dns.forceResolve","127.0.0.1"', '"network.socket.forcePort","443=8443"', '"network.stricttransportsecurity.preloadlist",false', '"security.cert_pinning.enforcement_level",0', '"marionette.port",2829', '"datareporting.policy.dataSubmissionEnabled",false', '"app.update.enabled",false', '"network.http.max-persistent-connections-per-server",100', '"network.http.max-connections",900'].map(p => `user_pref(${p});\n`).join(''));
+fs.writeFileSync(D + '/prof/user.js', ['"network.dns.forceResolve","127.0.0.1"', `"network.socket.forcePort","443=${8443 + SLOT}"`, '"network.stricttransportsecurity.preloadlist",false', '"security.cert_pinning.enforcement_level",0', `"marionette.port",${2829 + SLOT}`, '"datareporting.policy.dataSubmissionEnabled",false', '"app.update.enabled",false', '"network.http.max-persistent-connections-per-server",100', '"network.http.max-connections",900'].map(p => `user_pref(${p});\n`).join(''));
 const py = spawn(ROOT + '/.venv/bin/python', [ROOT + '/tests/e2e/fake_google.py', D], {stdio: ['ignore', 'pipe', 'inherit']}); let ff;
 const quit = c => { ff?.kill(); py.kill(); setTimeout(() => { fs.rmSync(D, {recursive: true, force: true}); process.exit(c); }, 1500); };
 setTimeout(() => { console.log('TIMEOUT'); quit(1); }, 590000).unref();
-const web = p => new Promise((y, n) => https.get({host: '127.0.0.1', port: 8443, path: p, rejectUnauthorized: false}, r => { const b = []; r.on('data', x => b.push(x)).on('end', () => y(Buffer.concat(b))); }).on('error', n));
+const web = p => new Promise((y, n) => https.get({host: '127.0.0.1', port: 8443 + SLOT, path: p, rejectUnauthorized: false}, r => { const b = []; r.on('data', x => b.push(x)).on('end', () => y(Buffer.concat(b))); }).on('error', n));
 const log = async () => JSON.parse(await web('/log'));
 try {
   await new Promise(r => py.stdout.on('data', d => /UP/.test(d) && r()));
   ff = spawn('/Applications/Firefox.app/Contents/MacOS/firefox', ['--headless', '--marionette', '--no-remote', '--profile', D + '/prof', '--width', '1500', '--height', '950'], {stdio: 'ignore', env: {...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1'}});
-  let s; for (let i = 0; i < 80 && !s; i++) { await sleep(500); s = await new Promise(r => { const c = net.connect(2829, '127.0.0.1', () => r(c)); c.on('error', () => r(null)); }); }
+  let s; for (let i = 0; i < 80 && !s; i++) { await sleep(500); s = await new Promise(r => { const c = net.connect(2829 + SLOT, '127.0.0.1', () => r(c)); c.on('error', () => r(null)); }); }
   let buf = Buffer.alloc(0), n = 0; const w8 = {};
   s.on('data', d => { buf = Buffer.concat([buf, d]); for (;;) { const i = buf.indexOf(58); if (i < 0) return; const l = +buf.subarray(0, i); if (buf.length < i + 1 + l) return; const m = JSON.parse(buf.subarray(i + 1, i + 1 + l)); buf = buf.subarray(i + 1 + l); if (Array.isArray(m)) w8[m[1]]?.(m); } });
   const cmd = (c, p = {}) => new Promise((y, no) => { const id = ++n; w8[id] = m => m[2] ? no(Error(c + ': ' + m[2].message)) : y(m[3]); const b = JSON.stringify([0, id, c, p]); s.write(Buffer.byteLength(b) + ':' + b); });
@@ -38,8 +38,10 @@ try {
     await sleep(2500); const t = Date.now(); await click('Scan'); let a = 0; while (await ev('aergia.state.working')) { await sleep(100); if (!a && /Looking/.test(await ev("document.getElementById('busytext').textContent"))) a = Date.now(); }
     console.log(`${await S('S.lib.size')} items, delay ${process.env.DELAY || 0}s: ${((Date.now() - a) / 1000).toFixed(1)}s looking and grouping, ${((Date.now() - t) / 1000).toFixed(1)}s in all ${await err()}`); 
     if (process.env.COMPRESS) { // and compressing: BULK=32 LAG=0.3 COMPRESS=1 node tests/e2e/run.mjs
-      await ev("(()=>{const S=aergia.state;aergia.compress([...S.lib.keys()].filter(k=>/^Z/.test(k)&&k.slice(1)%4===1))})();0"); const c = Date.now(); await idle();
-      console.log(`${(await log()).trash.length} photos compressed in ${((Date.now() - c) / 1000).toFixed(1)}s ${await err()}`);
+      await ev("(()=>{const S=aergia.state;aergia.compress([...S.lib.keys()].filter(k=>/^Z/.test(k)&&k.slice(1)%4===1))})();0"); const c = Date.now(); let busiest = 0, up = 0, seen = new Set(), pic = false;
+      await ev("document.getElementById('work').focus();0"); while (await ev('aergia.state.working')) { const r = JSON.parse(await ev("JSON.stringify([...document.querySelectorAll('.each .state')].map(e=>e.textContent))")); busiest = Math.max(busiest, r.length); up = Math.max(up, r.filter(t => /^Uploading/.test(t)).length); r.forEach(t => seen.add(t.replace(/ \d+%/, ''))); if (!pic && r.length === 5 && r.some(t => /^Waiting/.test(t))) { pic = true; await shot('five'); } await sleep(60); }
+      ok(`${busiest} shown at once, ${up} uploading at most: ${[...seen].join(', ')}`, busiest === 5 && up === 1 && (await log()).most === 1);
+      console.log(`${(await log()).trash.length} photos compressed in ${((Date.now() - c) / 1000).toFixed(1)}s, at most ${(await log()).most} uploading at once, ${await err()}`);
     }
     throw Error('speed test done');
   }
@@ -93,6 +95,11 @@ try {
   await ev("(()=>{const i=aergia.state.big().findIndex(i=>i.key==='VID');document.querySelectorAll('.tile')[i].querySelector('.cap button').click()})();0"); await idle(); ok('video preview ' + await ev("document.querySelector('#stage')?.innerText.replace(/\\n/g,' | ')") + await ev("[...document.querySelectorAll('.err')].map(e=>e.textContent).join()") + await err(), await ev("document.querySelectorAll('#stage video').length") === 2);
   if (await ev("document.getElementById('view').open")) { await shot('video'); await click('Compress and replace', '#vbar'); await idle(); L = await log(); ok('video compressed in the browser and replaced ' + await err(), L.trash.includes('VID')); const v = L.items[L.log.filter(x => /^upload/.test(x)).at(-1).split(' ')[1]]; console.log('     ', (L.items.VID.size / 1e6).toFixed(1), 'to', (v.size / 1e6).toFixed(1), 'MB'); await click('Undo', '#toast'); await idle(); L = await log(); ok('undo brings the original back', !L.trash.includes('VID') && await S("S.lib.has('VID')") && !await err()); }
   await click('Similar', '#nav'); await press('B1', 'Compress'); await idle(); L = await log(); ok('compress from Similar, group stays together ' + await err(), L.trash.includes('B1') && await S("S.open().some(x=>x.list.length===2&&x.list.some(i=>i.key==='B2'))")); await click('Undo', '#toast'); await idle();
+  await mode('jam', 1); await press('B1', 'Compress'); await idle(); await mode('jam', 0); ok('Google busy during the check: waits, then carries on ' + await err(), !await err() && !await S("S.lib.has('B1')")); await click('Undo', '#toast'); await idle();
+  await ev('aergia.restFor(4000);0'); await mode('full', 1); await press('B1', 'Compress'); let said = ''; for (let n = 0; n < 200 && !said; n++) { await sleep(100); said = (await ev("document.getElementById('queue').textContent")).match(/Google Photos is busy. Trying again in \d+ second/)?.[0] || ''; }
+  await shot('busy'); await mode('full', 0); await idle(); ok('Google busy for long: ' + said + ', and it does ' + await err(), !!said && !await err() && (await log()).trash.includes('B1') && await S('!S.queue.list.length')); await click('Undo', '#toast'); await idle();
+  await mode('full', 1); await press('B1', 'Compress'); for (let n = 0; n < 200 && !await S('S.queue.rest'); n++) await sleep(100); await sleep(300); await click('Stop', '#queue'); await idle(); await mode('full', 0);
+  ok('the wait can be stopped, and the photo stays in the queue', await S("S.queue.list.map(q=>q.key).join()") === 'B1' && !(await log()).trash.includes('B1')); await click('Clear queue', '#queue'); await idle();
   await mode('nostack', 1); await click('Rescan'); await idle(); ok('a stack that cannot be opened does not stop the scan', await S('S.ready') && !await err() && /could not be opened/.test(await ev("document.getElementById('toast').textContent"))); await mode('nostack', 0);
   await click('Trash', '#nav'); await sleep(1500); await shot('trash'); ok('trash tab is live', await ev("document.querySelectorAll('.tile').length") >= 1);
   const tabs = () => chrome(`const b=Services.wm.getMostRecentWindow('navigator:browser').gBrowser;return b.tabs.map(t=>t.linkedBrowser.currentURI.spec)`), was = (await tabs()).length;

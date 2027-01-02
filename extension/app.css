@@ -48,12 +48,17 @@ nav small{font:400 13px var(--px);color:var(--faint);margin-left:7px}nav button[
 /* Compression: one slim line. Hover or keyboard focus opens the rest over the page, so nothing below moves. */
 #work{position:relative;width:100%;height:44px;outline-offset:0;border-radius:22px}#work:not(:has(section:not([hidden]))){display:none}
 #panel{position:absolute;inset:0 0 auto;max-height:44px;overflow:clip;border-radius:22px;background:var(--fill2);transition:max-height .3s var(--ease),box-shadow .3s}
-#work:hover #panel,#work:focus-visible #panel,#work:has(:focus-visible) #panel{max-height:320px;box-shadow:0 20px 50px #0000002e}
+#work:hover #panel,#work:focus-visible #panel,#work:has(:focus-visible) #panel{max-height:460px;box-shadow:0 20px 50px #0000002e}
 #job{display:flex;gap:12px;align-items:flex-start;padding:8px 16px 8px 8px}
 #job img{width:28px;height:28px;object-fit:cover;border-radius:9px;flex:none;background:#fff}
 #job .what{flex:1;min-width:0;display:grid;grid-template-columns:fit-content(40%) minmax(40px,1fr) auto;gap:0 14px;align-items:center}#job .line{display:contents}
 #job strong{grid-area:1/1;font:400 17px/28px var(--serif);letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#job progress{grid-area:1/2;width:100%}#job .line span{grid-area:1/3;font:400 13px/28px var(--px);color:var(--ink2);white-space:nowrap}#job .steps{grid-area:2/1/3/4}
 .steps{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:8px 0 0;padding:0;font:400 13px var(--px);color:var(--faint);text-transform:lowercase}.steps .now{color:var(--ink)}.steps .ok{color:var(--green)}
+#job .each{grid-area:2/1/3/4;list-style:none;margin:8px 0 2px;padding:0;display:grid;gap:4px}
+.each li{display:grid;grid-template-columns:28px minmax(80px,220px) minmax(60px,1fr) 176px;gap:12px;align-items:center;font:400 13px/28px var(--px);color:var(--mute)}
+.each .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2)}.each .state{text-transform:lowercase;white-space:nowrap}.each li progress{width:100%;grid-area:auto!important}
+.each li[data-step=Uploading] .state{color:var(--sel)}
+@media(max-width:800px){.each li{grid-template-columns:28px 1fr auto}.each li progress{display:none}}
 #queue{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:5px 8px 12px 16px}#queue button{padding:7px 14px;font-size:15px}
 #queue .label{margin-right:auto}#queue .label,#queue .strip span{font:400 13px var(--px);color:var(--ink2);text-transform:lowercase;white-space:nowrap;align-self:center}
 #queue .strip{order:1;flex:0 0 100%;min-width:0;margin:0;padding:3px 0}#queue .strip button{width:44px;height:44px;padding:0;border-radius:12px;position:relative}#queue .strip button:hover img,#queue .strip button:focus-visible img{opacity:.3}#queue .strip button::after{content:'';position:absolute;inset:0;opacity:0;background:center/14px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 2l10 10M12 2L2 12' fill='none' stroke='%231a1a1a' stroke-width='2.2'/%3E%3C/svg%3E")}#queue .strip button:hover::after,#queue .strip button:focus-visible::after{opacity:1}

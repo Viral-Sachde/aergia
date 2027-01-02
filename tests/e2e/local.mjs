@@ -141,8 +141,7 @@ try {
   await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.running[0]==='big.jpg'"));
   await mark('b.jpg'); await mark('a.jpg'); ok('more can be picked while one is compressed', await ev("document.getElementById('dock').textContent").then(t => /^2 items.*Add to queue/.test(t))); await click('Add to queue', '#dock');
   ok('they wait in a visible queue: ' + await q(), await q() === 'big.jpg,b.jpg,a.jpg' && await ev("(()=>{const e=document.getElementById('queue');return !e.hidden&&e.querySelectorAll('.strip button').length===2&&/2 waiting/.test(e.textContent)})()") && await S('S.pick.size') === 0);
-  await shot('queue');
-  await click('Stop after this one', '#queue'); await idle();
+  await click('Stop after this one', '#queue'); await shot('queue'); await idle();
   ok('stop leaves the rest waiting: ' + await q(), await q() === ',b.jpg,a.jpg' && await S("S.tight.has('big.jpg')&&!S.tight.has('b.jpg')") && await ev("/Paused: 2 waiting/.test(document.getElementById('queue').textContent)"));
   await press('a.jpg', 'Unqueue'); ok('one can be taken out', await q() === ',b.jpg'); await click('Undo', '#toast'); await idle(); ok('undo works while the queue is paused', await q() === ',b.jpg' && !await S("S.tight.has('big.jpg')") && !await err()); await mark('a.jpg'); await mark('big.jpg'); await click('Add to queue', '#dock');
   let most = 0; const order = []; await until(async () => { const k = JSON.parse(await S('JSON.stringify(S.running)')); k.forEach(x => order.includes(x) || order.push(x)); most = Math.max(most, k.length); return !await S('S.working'); }, 60000);

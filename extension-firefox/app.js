@@ -37,7 +37,8 @@ let lib = new Map(), sets = [], tab = 'similar', loose = false, ready = false, w
 let drop = new Set(), pick = new Set(), keepAll = [], jobs = {}, proven = false, quota = null, bin = null, shown = 40, freed = 0;
 let stacks = [], ignored = new Set(), tight = new Set(), showIgnored = false, limit = 1.5, kind = 'all', quality = 'best'; // limit: compress photos bigger than this many MB. tight: already compressed, never offered again
 // Photos waiting to be compressed. A few run at once, and more can join while they run.
-const TOGETHER = 4;
+const TOGETHER = 5;
+let REST = 30000; // the first break when Google is busy. Each one after it is twice as long, up to five minutes
 const Q = {list: [], now: new Map(), on: false, stop: false, n: 0, saved: 0}; // list: {key, level}. now: key to {i, step, part}, oldest first. n: started in this run
 const inQueue = k => Q.now.has(k) ? 'now' : Q.list.some(q => q.key === k) ? 'waiting' : '';
 const bad = new Map(), mine = k => g.email + ':' + k;
@@ -72,37 +73,64 @@ function busy(text, part) { $('busy').hidden = !text; $('busytext').textContent 
 // Compression progress. It sits in the header, so it stays in view while scrolling.
 const STEPS = ['Downloading', 'Compressing', 'Uploading', 'Checking', 'Finishing'];
 const SHARE = [0, 0.3, 0.45, 0.8, 0.95, 1]; // how far along each step starts
+const WAIT = 'Waiting to upload'; // only one photo uploads at a time, the others stand here
+const stepAt = s => s === WAIT ? 2 : Math.max(0, STEPS.indexOf(s));
+const called = s => g.local ? {Downloading: 'Reading', Uploading: 'Saving'}[s] || s : s;
+const status = x => (called(x.step) || 'Starting') + (x.part != null ? ` ${Math.round(x.part * 100)}%` : '');
+// How far along one photo is, 0 to 1. Never runs backwards, and steps that cannot be measured creep forward.
+function along(x) {
+  const at = stepAt(x.step), p = x.step === WAIT || !x.step ? 0 : x.part ?? 0.9 * (1 - Math.exp(-(performance.now() - x.began) / 8000));
+  return x.mine = Math.max(x.mine || 0, SHARE[at] + (SHARE[at + 1] - SHARE[at]) * p);
+}
+// One line for each photo being worked on.
+function rows() {
+  const all = [...Q.now.values()];
+  J.list.className = 'each';
+  if (all.some(x => !x.row) || J.list.children.length !== all.length || all.some((x, n) => J.list.children[n] !== x.row)) {
+    for (const x of all) if (!x.row) {
+      const m = el('img', {alt: ''}); picture(x.i, 800).then(u => { m.src = u; }, () => {});
+      x.bar = el('progress', {max: 1, 'aria-label': `Progress of ${x.i.name}`}); x.text = el('span', {className: 'state'}); x.row = el('li', {}, m, el('span', {className: 'name'}, x.i.name), x.bar, x.text);
+    }
+    J.list.replaceChildren(...all.map(x => x.row));
+  }
+  for (const x of all) { x.bar.value = along(x); x.text.textContent = status(x); x.row.dataset.step = x.step; }
+}
+// The label on the photo itself, in the lists.
+function badges(x) { document.querySelectorAll('.tile .open img').forEach(m => { const b = m.item === x.i && m.closest('.tile').querySelector('.badge:not(.r)'); if (b && b.dataset.live) b.textContent = called(x.step) || 'Starting'; }); }
 let J = null;
 function title() {
   if (!J) return;
-  const total = Q.n + Q.list.length, rest = Q.now.size - 1;
-  J.name.textContent = (J.only ? 'Preview of ' : total > 1 ? `${Q.n - Math.max(0, rest)} of ${total}: ` : '') + J.text + (!J.only && rest > 0 ? `, and ${rest} more at the same time` : '');
+  const total = Q.n + Q.list.length, many = Q.now.size;
+  if (J.only || many < 2) { J.name.textContent = (J.only ? 'Preview of ' : total > 1 ? `${Q.n} of ${total}: ` : '') + J.text; return; }
+  const steps = new Map(); for (const x of Q.now.values()) { const s = (called(x.step) || 'Starting').toLowerCase(); steps.set(s, (steps.get(s) || 0) + 1); }
+  J.name.textContent = `${Q.n - many + 1} to ${Q.n} of ${total}: ` + [...steps].map(([s, n]) => `${n} ${s}`).join(', ');
 }
 function job(i, step, part, only = false) {
   if (!i) { clearInterval(J?.timer); J = null; $('job').hidden = true; return; }
   busy();
-  const steps = only ? STEPS.slice(0, 2) : STEPS, at = Math.max(0, steps.indexOf(step)), end = only ? SHARE[2] : 1;
+  const steps = only ? STEPS.slice(0, 2) : STEPS, at = Math.min(stepAt(step), steps.length - 1), end = only ? SHARE[2] : 1;
   if (!J || J.key !== i.key) {
     clearInterval(J?.timer);
     const m = el('img', {alt: ''}); picture(i, 800).then(u => { m.src = u; }, () => {});
     J = {key: i.key, text: i.name, only, mine: 0, name: el('strong'), pct: el('span'), bar: el('progress', {max: 1, 'aria-label': 'Compression progress'}), list: el('ol', {className: 'steps'})};
     $('job').replaceChildren(m, el('div', {className: 'what'}, el('div', {className: 'line'}, J.name, J.pct), J.bar, J.list));
   }
-  // The bar is for this photo, the queue below shows what is left. It never runs backwards, and steps without a
-  // measurable percentage creep forward so it does not look stuck.
+  // With one photo the bar is for that photo. With more it is for the whole run, and each photo has its own line below.
   const draw = () => {
     if (!J) return;
     const p = part ?? 0.9 * (1 - Math.exp(-(performance.now() - began) / 8000));
-    J.mine = Math.max(J.mine, (SHARE[at] + (SHARE[at + 1] - SHARE[at]) * p) / end);
+    const total = Q.n + Q.list.length, live = [...Q.now.values()];
+    J.mine = !only && total > 1 ? (Q.n - live.length + live.reduce((n, x) => n + along(x), 0)) / total : Math.max(J.mine, (SHARE[at] + (SHARE[at + 1] - SHARE[at]) * (step === WAIT ? 0 : p)) / end);
+    if (!only && live.length > 1) rows();
     J.pct.textContent = `${Math.round(J.mine * 100)}%${Q.saved > 0 && !only ? `, ${size(Q.saved)} saved so far` : ''}`;
     J.bar.value = J.mine;
   };
   const began = performance.now();
   clearInterval(J.timer);
-  if (part == null) J.timer = setInterval(draw, 250);
+  if (part == null || Q.now.size > 1) J.timer = setInterval(draw, 250);
   draw();
   title();
-  J.list.replaceChildren(...steps.map((s, k) => el('li', {className: k < at ? 'ok' : k === at ? 'now' : '', 'aria-current': k === at ? 'step' : null}, (k < at ? '\u2713 ' : '') + (g.local ? {Downloading: 'Reading', Uploading: 'Saving'}[s] || s : s) + (k === at && part != null ? ` ${Math.round(part * 100)}%` : ''))));
+  if (only || Q.now.size < 2) J.list.className = 'steps', J.list.replaceChildren(...steps.map((s, k) => el('li', {className: k < at ? 'ok' : k === at ? 'now' : '', 'aria-current': k === at ? 'step' : null}, (k < at ? '\u2713 ' : '') + (k === at && step === WAIT ? WAIT : called(s)) + (k === at && part != null ? ` ${Math.round(part * 100)}%` : ''))));
   $('job').hidden = false;
 }
 let toastTimer;
@@ -270,18 +298,19 @@ function compress(keys) {
   if (!Q.on) return runQueue();
   Q.fill?.(); refresh();
 }
-function unqueue(keys) { Q.list = Q.list.filter(q => !keys.includes(q.key)); refresh(); }
+function unqueue(keys) { Q.list = Q.list.filter(q => !keys.includes(q.key)); if (Q.rest) Q.fill?.(); refresh(); }
 async function runQueue() {
   if (working || !Q.list.length) return;
   await change('Starting', async () => {
     const done = [], lost = []; let row = 0, broke = null, filming = null; // row: failures in a row. filming: the video being made smaller
     Object.assign(Q, {on: true, stop: false, n: 0, saved: 0}); draw();
     const one = async (i, level) => {
-      const k = i.key, me = {i, step: '', part: null}; let step = 'Starting';
+      const k = i.key, me = {i, step: '', part: null, began: performance.now()}; let step = 'Starting';
       Q.now.set(k, me); Q.n++; if (i.dur) filming = k; refresh(); title();
       const say = (t, part) => {
-        step = t; Object.assign(me, {step: t, part});
+        const moved = step !== t; step = t; if (moved) me.began = performance.now(); Object.assign(me, {step: t, part});
         if (filming === k && !['Downloading', 'Compressing'].includes(t)) { filming = null; fill(); } // the next video can start while this one uploads
+        if (moved) { badges(me); title(); }
         if (Q.now.values().next().value === me) follow();
       };
       try {
@@ -289,15 +318,18 @@ async function runQueue() {
         const at = `${k}@${level}`, x = g.local ? await g.replace(i, m, say) : await replace(g, i, m, {key: jobs[at], save: key => { jobs[at] = key; return save(); }}, say, mates(new Set([k])));
         const won = i.space - (x.space ?? x.size); Q.saved += won; freed += won; delete jobs[at]; proven = true; await save();
         const fresh = {...i, key: x.key, dedup: x.dedup, thumb: x.thumb, w: x.w, h: x.h, size: x.size, space: x.space ?? x.size, name: x.name};
-        lib.delete(k); lib.set(fresh.key, fresh); swap(k, fresh.key); drop.delete(k); tight.add(fresh.key); row = 0; done.push([i, fresh]); await save();
+        lib.delete(k); lib.set(fresh.key, fresh); swap(k, fresh.key); drop.delete(k); tight.add(fresh.key); row = breaks = 0; done.push([i, fresh]); await save();
         const {v, hash, color, grid, mean, std, sharp, detail} = fresh; if (hash) await put('print', pk(fresh.key), {v, hash, color, grid, mean, std, sharp, detail, size: fresh.size, mtime: fresh.mtime});
       } catch (e) {
+        // Google is still busy after several tries. The photo goes back in the queue, and after a break it carries on where it was.
+        if (e instanceof SlowDown) { Q.list.unshift({key: k, level}); Q.n--; rest(); } else {
         lost.push(k); bad.set(k, e.message.split(' Details:')[0]);
         if (e.small) { tight.add(k); await save().catch(console.error); }
         // One photo that cannot be read is passed over. Three in a row means something is wrong, and
         // until one photo has worked, so does any failure. Then the rest wait in the queue.
         const passed = proven && Q.n + Q.list.length > 1 && ['Downloading', 'Compressing'].includes(step) && ++row < 3;
         if (!(e instanceof Skip) && !passed) { console.error(e); broke ??= new GoogleError(`Stopped at ${i.name} while ${step.toLowerCase()}: ${e.message || e.name}`); }
+        }
       }
       if (made?.key === k) made = null;
       bin = null; pick.delete(k); Q.now.delete(k); if (filming === k) filming = null;
@@ -307,7 +339,19 @@ async function runQueue() {
     // made smaller at a time, and never two photos of one stack: the delete of one is checked against the others.
     let finish, trouble = null;
     const clash = k => stacks.some(s => s.keys.includes(k) && s.keys.some(o => Q.now.has(o)));
+    let breaks = 0, clock = 0;
+    const rest = () => {
+      if (Q.rest) return; // several photos can be refused at once
+      Q.rest = Date.now() + Math.min(300000, REST * 2 ** breaks++);
+      clock = setInterval(() => { if (Date.now() >= Q.rest) { clearInterval(clock); Q.rest = 0; fill(); } showQueue(); }, 1000);
+    };
     const fill = () => {
+      if (Q.rest) {
+        if (Q.now.size) return;
+        job(); refresh();
+        if (Q.stop || broke || trouble || !Q.list.length) { clearInterval(clock); Q.rest = 0; finish(); }
+        return;
+      }
       while (!Q.stop && !broke && !trouble && Q.now.size < (proven ? TOGETHER : 1)) {
         Q.list = Q.list.filter(q => lib.has(q.key));
         const n = Q.list.findIndex(q => !(filming && lib.get(q.key).dur) && !clash(q.key)); if (n < 0) break;
@@ -333,8 +377,8 @@ function showQueue() {
   const n = Q.list.length; $('queue').hidden = !ready || !n; if ($('queue').hidden) return $('queue').replaceChildren();
   const at = $('queue').querySelector('.strip')?.scrollLeft || 0;
   const strip = el('div', {className: 'strip'}, ...Q.list.slice(0, 40).map(({key}) => { const i = lib.get(key), m = el('img', {alt: ''}); picture(i, 800).then(u => { m.src = u; }, () => {}); return btn(m, () => unqueue([key]), '', {title: `Take ${i.name} out of the queue`, 'aria-label': `Take ${i.name} out of the queue`}); }), n > 40 ? el('span', {}, `and ${(n - 40).toLocaleString()} more`) : null);
-  $('queue').replaceChildren(el('span', {className: 'label'}, `${Q.on ? 'Up next' : 'Paused'}: ${n.toLocaleString()} waiting`), strip,
-    Q.on ? btn(Q.stop ? 'Keep going' : Q.now.size > 1 ? `Stop after these ${Q.now.size}` : 'Stop after this one', () => { Q.stop = !Q.stop; if (!Q.stop) Q.fill?.(); showQueue(); }) : btn('Continue', runQueue, 'go', {disabled: working}),
+  $('queue').replaceChildren(el('span', {className: 'label'}, Q.rest ? `Google Photos is busy. Trying again in ${count(Math.max(1, Math.ceil((Q.rest - Date.now()) / 1000)), 'second')}. ${n.toLocaleString()} waiting` : `${Q.on ? 'Up next' : 'Paused'}: ${n.toLocaleString()} waiting`), strip,
+    Q.on ? btn(Q.stop ? 'Keep going' : Q.rest && !Q.now.size ? 'Stop' : Q.now.size > 1 ? `Stop after these ${Q.now.size}` : 'Stop after this one', () => { Q.stop = !Q.stop; Q.fill?.(); showQueue(); }) : btn('Continue', runQueue, 'go', {disabled: working}),
     btn('Clear queue', () => unqueue(Q.list.map(q => q.key)), 'plain'));
   strip.scrollLeft = at;
 }
@@ -418,8 +462,9 @@ function mark(list, k) {
 }
 // The round check button on a photo. It sits in the corner, so it stays in place however small the photo is.
 const corner = (i, why) => { const on = pick.has(i.key); return btn('', () => flip(i.key), 'corner', {'aria-pressed': String(on), 'aria-label': `${why} ${i.name || 'photo'}`, title: on ? 'Selected' : why}); };
+const live = (b, on) => { if (on) b.dataset.live = 1; return b; };
 function tile(i, o) {
-  return el('div', {className: 'tile ' + (o.cls || '')}, btn(img(i), o.open, 'open', {'aria-label': `View ${i.name}`}), o.badge ? el('span', {className: 'badge'}, o.badge) : null, o.pick ? corner(i, o.pick) : null, i.dur ? el('span', {className: 'badge r'}, `${Math.floor(i.dur / 60000)}:${String(Math.round(i.dur / 1000) % 60).padStart(2, '0')}`) : null,
+  return el('div', {className: 'tile ' + (o.cls || '')}, btn(img(i), o.open, 'open', {'aria-label': `View ${i.name}`}), o.badge ? live(el('span', {className: 'badge'}, o.badge), o.live) : null, o.pick ? corner(i, o.pick) : null, i.dur ? el('span', {className: 'badge r'}, `${Math.floor(i.dur / 60000)}:${String(Math.round(i.dur / 1000) % 60).padStart(2, '0')}`) : null,
     el('div', {className: 'cap'}, el('span', {}, o.text), ...o.buttons, bad.has(i.key) ? el('span', {className: 'err'}, bad.get(i.key)) : null));
 }
 function similar() {
@@ -454,7 +499,7 @@ function shrinkView(live = false) {
     el('label', {}, 'Quality ', el('select', {id: 'quality', onchange: e => { quality = e.target.value; redo(); }}, ...[['best', 'best, looks the same'], ['small', 'smaller files, some loss']].map(([v, t]) => el('option', {value: v, selected: quality === v}, t)))),
     todo.length ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
     lost.length ? btn(`Select ${lost.length.toLocaleString()} failed`, () => { pick.clear(); lost.forEach(i => pick.add(i.key)); draw(); }) : null);
-  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: {now: 'Compressing', waiting: 'In queue'}[inQueue(i.key)], open: () => view(all, n, false), text: `${size(i.space)} to ${size(i.after)}`,
+  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', live: inQueue(i.key) === 'now', badge: inQueue(i.key) === 'now' ? called(Q.now.get(i.key).step) || 'Starting' : inQueue(i.key) ? 'In queue' : '', open: () => view(all, n, false), text: `${size(i.space)} to ${size(i.after)}`,
     buttons: [btn('Preview', () => preview(i), '', {disabled: working}), queueButton(i) || null], pick: !inQueue(i.key) && 'Select to compress'}))),
   ...[all.length ? more(all.length) : empty(`Nothing of ${limit} MB or more is worth compressing.`)].filter(Boolean));
   // While the limit is being moved, only the list changes, so the slider stays in hand.
@@ -573,7 +618,7 @@ $('view').onkeydown = e => {
   else if (e.key.toLowerCase() === 'x' || e.key === 'Delete') { const k = V.list[V.n].key; if (V.tab === 'similar') mark(V.list, k); else if (V.tab === 'poor' || V.tab === 'screens') flip(k); }
 };
 addEventListener('beforeunload', e => { if (working) e.preventDefault(); });
-globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, queue: Q, running: [...Q.now.keys()], rust: useRust.on}; }, V: () => V, compress, oneByOne() { proven = false; },
+globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, queue: Q, running: [...Q.now.keys()], rust: useRust.on}; }, V: () => V, compress, oneByOne() { proven = false; }, restFor(ms) { REST = ms; },
   useFolder(root) { localStorage.source = 'folder'; g = new Local(root); return scan(); }}; // for tests: any directory handle, such as the private one from navigator.storage
 sizePics();
 // After a refresh, carry on where it was. A folder needs its permission still in place.

@@ -7,6 +7,11 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export class GoogleError extends Error {}
 export class SlowDown extends GoogleError {}
+const full = s => s === 429 || s >= 500;
+// Google sometimes asks to slow down. This waits, longer each time, and asks again.
+export async function patient(work) {
+  for (let n = 0; ; n++) try { return await work(); } catch (e) { if (!(e instanceof SlowDown) || n > 4) throw e; await sleep(2000 * 2 ** n); }
+}
 const changed = what => new GoogleError(`Google Photos answered in a way Aergia does not know (${what}). Nothing was changed.`);
 
 // ---- these functions run inside the Google Photos page ----
@@ -142,6 +147,7 @@ export class Google {
       if (r?.status === 429) await sleep(15000 * n);
       else if (n < 4) await sleep(1500 * n);
     }
+    if (/HTTP (429|5\d\d)/.test(why)) throw new SlowDown('Google Photos is busy.');
     throw new GoogleError(`Google Photos did not answer (${why}). Try again in a few minutes.`);
   }
 
@@ -247,14 +253,23 @@ export class Google {
     throw new GoogleError('Google did not confirm the restore. Check the trash in Google Photos.');
   }
 
-  async upload(blob, name, taken, progress) {
+  // One upload at a time, however many photos are being worked on. The others wait here for their turn.
+  upload(...args) {
+    const mine = (this.line ??= Promise.resolve()).then(() => this.send(...args));
+    this.line = mine.catch(() => {});
+    return mine;
+  }
+  async send(blob, name, taken, progress) {
+    progress?.(0);
     const s = await this.run(pageUploadStart, name, blob.size, this.user);
+    if (full(s?.status)) throw new SlowDown('Google Photos is busy.');
     if (s?.status !== 200 || !/^https:\/\/([\w-]+\.)*google(apis)?\.com\//.test(s.url || '')) throw new GoogleError('Google did not accept the upload. Nothing was changed.');
     const PART = 8 * 1024 * 1024;
     let r;
     for (let at = 0; at < blob.size; at += PART) {
       const last = at + PART >= blob.size;
       r = await this.run(pageUploadPart, s.url, await toB64(blob.slice(at, at + PART)), at, last, name);
+      if (full(r?.status)) throw new SlowDown('Google Photos is busy.');
       if (r?.status !== 200 || r.state !== (last ? 'final' : 'active')) throw new GoogleError('The upload was interrupted. The original is untouched.');
       progress?.(Math.min(1, (at + PART) / blob.size));
     }
@@ -302,7 +317,7 @@ export class Google {
     const works = (n, page) => { this.route[kind] = {n, page}; };
     const right = b => b && Math.abs(b.size - o.size) <= 16;
     let seen = [];
-    for (let round = 0; round < 2; round++) {
+    for (let round = 0; round < 4; round++) {
       seen = [];
       for (const {url, n} of ways) {
         const note = [];
@@ -329,8 +344,9 @@ export class Google {
       }
       if (known?.page && round === 0) continue; // try every way before giving up
       if (!/429|50\d/.test(seen.join())) break;
-      await sleep(8000);
+      if (round < 3) await sleep(8000 * 2 ** round);
     }
+    if (/429|50\d/.test(seen.join())) throw new SlowDown('Google Photos is busy.');
     throw new GoogleError(`The original could not be downloaded, so nothing was changed. Details: ${seen.join('; ') || 'no address given'}`);
   }
 

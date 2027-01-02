@@ -8,6 +8,7 @@ D = sys.argv[1]
 MODE, LOG, TRASH, ITEMS, SESS = {}, [], [], {}, {}
 T0 = 1690000000000
 NEW = itertools.count(1)
+UP = {"now": set(), "most": 0, "jam": 0}  # uploads under way, the most at once, and until when pictures are refused
 LAG = float(os.environ.get("LAG", 0))  # seconds added to every answer, for speed tests
 
 
@@ -103,7 +104,9 @@ def rpc(id, q):
                 if q[1] == 3 and i["key"] in TRASH: TRASH.remove(i["key"]); LOG.append("restore " + i["key"])
         return [[]]
     if id == "mdpdU":
-        tok, name, ts = q[0][0]; data = SESS.pop(tok); key = "N%d" % next(NEW); dur = 5000 if name.endswith("mp4") else 0
+        tok, name, ts = q[0][0]; data = SESS.pop(tok); UP["now"].discard(tok);
+        if MODE.get("jam"): UP["jam"] = time.time() + 4
+        key = "N%d" % next(NEW); dur = 5000 if name.endswith("mp4") else 0
         if MODE.get("wrongpic"): data = jpg(scene(99)); 
         add(key, data, name, dur=dur, t=ts + 7200000); ITEMS[key]["tz"] = 0; LOG.append("upload " + key); return [[[None, row(ITEMS[key])]]]
     one = lambda d: by(d)[0]
@@ -128,7 +131,7 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         p = urllib.parse.urlsplit(self.path).path
-        if p == "/log": return self.send(json.dumps(dict(log=LOG, trash=TRASH, items={k: dict(name=i["name"], t=i["t"], tz=i["tz"], fav=i["fav"], text=i["text"], albums=i["albums"], size=len(i["data"]), w=i["im"].width, h=i["im"].height) for k, i in ITEMS.items()})))
+        if p == "/log": return self.send(json.dumps(dict(most=UP["most"], log=LOG, trash=TRASH, items={k: dict(name=i["name"], t=i["t"], tz=i["tz"], fav=i["fav"], text=i["text"], albums=i["albums"], size=len(i["data"]), w=i["im"].width, h=i["im"].height) for k, i in ITEMS.items()})))
         if p.startswith("/mode/"): k, v = p[6:].split("="); MODE[k] = v == "1"; return self.send("ok")
         if p.startswith("/raw/"): return self.send(ITEMS[p[5:]]["data"])
         if p.startswith("/p/"):
@@ -137,6 +140,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(ITEMS[p[3:].split("=")[0]]["data"], "image/jpeg")
             if "=w" not in p: return self.send("", code=403)
             k, _, s = p[3:].partition("=w"); im = ITEMS[k]["im"]; n = int(s.split("-")[0]); time.sleep(float(os.environ.get("DELAY", 0)))
+            if time.time() < UP["jam"]: return self.send("", code=429)
             if MODE.get("busy") and np.random.random() < .15: return self.send("", code=429)
             if (id(im), n) not in THUMBS: c = im.copy(); c.thumbnail((n, n)); THUMBS[id(im), n] = jpg(c, 85)
             return self.send(THUMBS[id(im), n], "image/jpeg")
@@ -148,8 +152,9 @@ class H(BaseHTTPRequestHandler):
         b = self.rfile.read(int(self.headers.get("Content-Length") or 0)); u = urllib.parse.urlsplit(self.path); c = self.headers.get("X-Goog-Upload-Command", "")
         if c == "start":
             if MODE.get("slow"): time.sleep(3)
+            if MODE.get("full"): return self.send("", code=429)
             if MODE.get("noupload"): return self.send("", code=403)
-            s = "s_%d" % time.time_ns(); SESS[s] = b""; return self.send("", X_Goog_Upload_Url="https://photos.google.com/up/" + s)
+            s = "s_%d" % time.time_ns(); SESS[s] = b""; UP["now"].add(base64.b64encode(s.encode()).decode()); UP["most"] = max(UP["most"], len(UP["now"])); return self.send("", X_Goog_Upload_Url="https://photos.google.com/up/" + s)
         if u.path.startswith("/up/"):
             s = u.path[4:]; assert int(self.headers["X-Goog-Upload-Offset"]) == len(SESS[s]); SESS[s] += b; last = "finalize" in c
             if last: SESS[base64.b64encode(s.encode()).decode()] = SESS.pop(s)
@@ -170,6 +175,6 @@ class Quiet(ThreadingHTTPServer):
             super().handle_error(request, address)
 
 
-s = Quiet(("127.0.0.1", 8443), H)
+s = Quiet(("127.0.0.1", 8443 + int(os.environ.get("SLOT", 0))), H)
 x = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); x.load_cert_chain(D + "/c.pem", D + "/k.pem"); s.socket = x.wrap_socket(s.socket, server_side=True)
 print("UP", flush=True); s.serve_forever()
