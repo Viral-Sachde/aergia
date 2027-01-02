@@ -1,5 +1,5 @@
 // Makes a smaller copy on this computer and checks it.
-import {samePicture} from './look.js?v=98bc8ae8';
+import {samePicture} from './look.js?v=7c90450b';
 import {Input, Output, Conversion, BlobSource, BufferTarget, Mp4OutputFormat, ALL_FORMATS} from './vendor/mediabunny.min.mjs';
 
 export class Skip extends Error {}
@@ -39,8 +39,11 @@ function colours(b) {
   return out;
 }
 
+// 'fit:3' means: as good as it can be while staying just under 3 MB.
+export const target = level => level.startsWith('fit:') ? Math.floor(Number(level.slice(4)) * 1048576 * 0.97) : 0;
+
 export async function photo(blob, level = 'best') {
-  const L = LEVELS[level];
+  const aim = target(level), L = LEVELS[aim ? 'best' : level];
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Skip('Only JPEG photos are compressed. This one is in another format.');
   const text = new TextDecoder('latin1').decode(bytes.subarray(0, 300000));
@@ -48,13 +51,35 @@ export async function photo(blob, level = 'best') {
   if (/hdrgm:|ts:21496/.test(text)) throw new Skip('This is an HDR photo. Compressing would lose the HDR part.');
   // With a profile, the colour numbers are kept as they are and the profile is carried over.
   const exif = exifOf(bytes), icc = colours(bytes), b = await createImageBitmap(blob, {imageOrientation: 'from-image', ...(icc.length ? {colorSpaceConversion: 'none'} : {})});
-  const k = Math.min(1, Math.sqrt(L.pixels / (b.width * b.height))), w = Math.floor(b.width * k), h = Math.floor(b.height * k);
-  const c = new OffscreenCanvas(w, h), x = c.getContext('2d');
-  x.imageSmoothingQuality = 'high';
-  x.drawImage(b, 0, 0, w, h);
-  b.close();
-  let out = await c.convertToBlob({type: 'image/jpeg', quality: L.jpeg});
   const extra = [exif, ...icc].filter(Boolean), room = extra.reduce((n, p) => n + p.length, 0);
+  let w, h, c, out;
+  const paint = k => {
+    w = Math.floor(b.width * k); h = Math.floor(b.height * k);
+    c = new OffscreenCanvas(w, h); const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high'; x.drawImage(b, 0, 0, w, h);
+  };
+  const press = quality => c.convertToBlob({type: 'image/jpeg', quality});
+  try {
+    let k = Math.min(1, Math.sqrt(L.pixels / (b.width * b.height)));
+    paint(k);
+    if (!aim) out = await press(L.jpeg);
+    else {
+      // Every pixel is kept when 80% quality fits. Otherwise fewer pixels look better than a rougher picture.
+      const most = aim - room; let low = 0.8, high = 0.98;
+      out = await press(low);
+      for (let n = 0; out.size > most && n < 4; n++) {
+        k *= Math.sqrt(most / out.size) * 0.98;
+        if (!(k * k * b.width * b.height >= 1e6)) break;
+        paint(k); out = await press(low);
+      }
+      if (out.size > most) throw Object.assign(new Skip('It cannot get that small and still look good, so it was left as it is.'), {small: true});
+      // Then the highest quality that still fits.
+      for (let n = 0; n < 6 && out.size < most * 0.97; n++) {
+        const q = (low + high) / 2, next = await press(q);
+        if (next.size <= most) { low = q; out = next; } else high = q;
+      }
+    }
+  } finally { b.close(); }
   if (room) {
     // One continuous block: Firefox cannot decode a picture blob joined from pieces.
     const plain = new Uint8Array(await out.arrayBuffer()), all = new Uint8Array(plain.length + room);
@@ -69,7 +94,7 @@ export async function photo(blob, level = 'best') {
 }
 
 export async function video(blob, progress, level = 'best') {
-  const L = LEVELS[level];
+  const L = LEVELS[level] || LEVELS.best;
   if (!globalThis.VideoEncoder) throw new Skip('This browser cannot compress videos. Update it and try again.');
   if (blob.size > 1.5e9) throw new Skip('Videos over 1.5 GB are too big to compress in the browser.');
   const input = new Input({source: new BlobSource(blob), formats: ALL_FORMATS}), t = await input.getPrimaryVideoTrack();

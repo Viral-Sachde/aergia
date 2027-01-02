@@ -1,8 +1,8 @@
 // Replaces one item with a smaller copy. The original is trashed last, and only
 // after the copy is confirmed to look right and to carry everything over.
-import {samePicture} from './look.js?v=98bc8ae8';
-import {photo, video, Skip} from './shrink.js?v=98bc8ae8';
-import {sleep, patient, SlowDown} from './google.js?v=98bc8ae8';
+import {samePicture} from './look.js?v=7c90450b';
+import {photo, video, target, Skip} from './shrink.js?v=7c90450b';
+import {sleep, patient, SlowDown} from './google.js?v=7c90450b';
 
 export async function make(g, i, say, level) {
   const o = await g.info(i.key);
@@ -14,7 +14,7 @@ export async function make(g, i, say, level) {
   const src = i.dur ? got : new Blob([got], {type: 'image/jpeg'}); // downloads can arrive without a picture type
   say('Compressing');
   const r = await (i.dur ? video(src, p => say('Compressing', p), level) : photo(src, level));
-  if (r.blob.size > o.size * 0.8) throw Object.assign(new Skip('It cannot get much smaller at this quality, so it was left as it is.'), {small: true});
+  if (r.blob.size > o.size * (!i.dur && target(level) ? 0.98 : 0.8)) throw Object.assign(new Skip('It cannot get much smaller at this quality, so it was left as it is.'), {small: true});
   return {...r, before: o, src};
 }
 

@@ -2,7 +2,7 @@
 // `engine` is null and look.js does the same work in JavaScript.
 let E = null;
 try {
-  const bytes = await (await fetch(new URL('./engine.wasm?v=98bc8ae8', import.meta.url))).arrayBuffer();
+  const bytes = await (await fetch(new URL('./engine.wasm?v=7c90450b', import.meta.url))).arrayBuffer();
   E = (await WebAssembly.instantiate(bytes, {})).instance.exports;
 } catch (e) { console.warn('Aergia: Rust engine not loaded, using JavaScript.', e); }
 

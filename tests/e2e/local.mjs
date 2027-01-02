@@ -83,6 +83,7 @@ try {
   ok('true copies are found', await S("S.sets.flatMap(x=>[...x.same].map(p=>p.join('>'))).sort().join()") === 'trip/a-small.jpg>a.jpg,trip/day2/b-copy.jpg>b.jpg');
   ok('blurry and screenshots', await S("S.poor().map(i=>i.key).join()") === 'blur.jpg' && await S("S.screens().map(i=>i.key).join()") === 'Screenshot_20240101.png');
   await shot('similar');
+  ok('the limit is also the target, unless something else is chosen', await S('S.quality') === 'fit'); await ev("aergia.aim('best');0");
 
   // Delete, undo.
   await press('trip/a-small.jpg', 'Delete'); await click('Delete 1', '#dock'); await idle();
@@ -109,7 +110,7 @@ try {
   t = Date.now(); await click('Rescan'); await idle(); const again = Date.now() - t;
   ok(`second scan is quick: first ${first} ms, again ${again} ms`, again < first);
   ok('an ignored group stays away after a rescan too', await same()); await click('Similar', '#nav'); await shot('ignore-similar');
-  await click('Show 1 ignored'); await click('Stop ignoring'); await click('Back to the list'); await click('Clear', '#dock');
+  await click('Show 2 ignored'); await click('Stop ignoring all'); await click('Back to the list'); await click('Clear', '#dock');
 
   // Compress: smaller copy in place, original in the trash, undo.
   await click('Compress', '#nav');
@@ -124,6 +125,8 @@ try {
   await ev('scrollTo(0,0);0'); const told = () => ev("document.querySelector('.aside')?.textContent||''"), shownNow = () => ev("document.querySelectorAll('#biglist .tile').length");
   const over = await S("[...S.lib.values()].filter(i=>(i.space||i.size)>=S.limit*1048576).length"), offered = await S('S.big().length'), out = await S('S.others().length');
   ok(`every file over the limit is listed or explained: ${over} = ${offered} + ${out}. ${await told()}`, over === offered + out && out >= 2 && /already compressed/.test(await told()) && /not a JPEG/.test(await told()));
+  const tries = await ev(`(()=>{const S=aergia.state,i=S.big().find(i=>i.w*i.h<17e6),big={...i,key:'x48',w:8000,h:6000,size:11.6*1048576,space:11.6*1048576};S.tried.add('x48');const a=[S.leftOut(big,'best'),S.leftOut(big,'small')];S.tight.add('x48');a.push(S.leftOut(big,'small'));const c={...big,key:'x12',w:4000,h:3000};S.tight.add('x12');a.push(S.leftOut(c,'small'));S.tried.delete('x48');S.tight.delete('x48');S.tight.delete('x12');return a.join('|')})()`);
+  ok('a 48 megapixel photo that best quality cannot help is still offered with smaller files: ' + tries, tries === 'Saves little at best quality|||Already compressed');
   await shot('left-out-line'); await click('Show them'); ok('the ones left out can be seen, each with its reason', await shownNow() === out && await ev("[...document.querySelectorAll('#biglist .tile')].every(t=>t.querySelector('.note')?.textContent&&!t.querySelector('.corner'))")); await shot('left-out'); await click('Back to the list'); ok('and back', await shownNow() === offered);
   const after = await fileSize('big.jpg');
   ok(`compressed in place: ${(before / 1e6).toFixed(1)} MB to ${(after / 1e6).toFixed(1)} MB, steps ${[...steps].filter(Boolean).join(' > ')}`, after < before * .8 && await fileSize('.aergia-trash/big.jpg') === before && !await err() && steps.has('Checking'));
@@ -153,6 +156,15 @@ try {
   let most = 0; const order = []; await until(async () => { const k = JSON.parse(await S('JSON.stringify(S.running)')); k.forEach(x => order.includes(x) || order.push(x)); most = Math.max(most, k.length); return !await S('S.working'); }, 60000);
   ok('the queue then starts in order, several at once, to the end: ' + order.join() + ', ' + await ev("document.getElementById('toast').textContent"), order.join() === 'b.jpg,a.jpg,big.jpg' && most > 1 && await S("S.tight.has('b.jpg')&&S.tight.has('big.jpg')&&/much smaller/.test(S.bad.get('a.jpg'))&&!S.queue.list.length") && await ev("document.getElementById('queue').hidden") && /^2 items compressed.*1 not compressed/.test(await ev("document.getElementById('toast').textContent")) && !await err());
   await click('Undo', '#toast'); await idle(); ok('undo covers the whole run', await S("!S.tight.has('big.jpg')&&!S.tight.has('b.jpg')") && !await err());
+
+  // One step of JPEG quality can change these noisy pictures by 18%, so that much room is allowed.
+  // Just under the limit: never far below it, never above it, and nothing that fits loses pixels it did not have to.
+  await ev("aergia.aim('fit');0"); const todo = JSON.parse(await S('JSON.stringify(S.big().map(i=>[i.key,i.w,i.h,i.size]))')), cap = await S('S.limit*1048576'); await shot('fit');
+  await click('Select all'); await click('Compress and replace', '#dock'); await idle(); const made = [];
+  for (const [k, w, h, was] of todo) { const n = await fileSize(k), [W, H] = JSON.parse(await S(`JSON.stringify([S.lib.get('${k}').w,S.lib.get('${k}').h])`)); made.push({k, was, n, full: w * h === W * H, px: `${w}x${h} to ${W}x${H}`}); }
+  ok(`just under ${(cap / 1048576)} MB: ` + made.map(f => `${f.k} ${(f.was / 1048576).toFixed(2)} to ${(f.n / 1048576).toFixed(2)} (${f.px})`).join(', '), made.length >= 2 && made.every(f => f.n < cap && f.n > cap * .8) && !await err());
+  ok('nothing that can be compressed is left over the limit', await S('S.big().length') === 0); await shot('fit-done');
+  await click('Undo', '#toast'); await idle(); ok('undo after that', (await Promise.all(todo.map(([k]) => fileSize(k)))).every((n, i) => n === todo[i][3]) && !await err()); await ev("aergia.aim('best');0");
 
   // The same from Similar, next to the delete marks.
   await click('Similar', '#nav'); await mark('big.jpg').then(() => ok('a photo that is not in a group is not here', false), () => {});
@@ -185,7 +197,7 @@ try {
   const neat = () => ev(`(()=>{const wrong=[],lines=new Map(),top=e=>Math.round(e.getBoundingClientRect().top);
     for(const t of document.querySelectorAll('.tile')){const o=t.getBoundingClientRect(),c=t.querySelector('.cap'),b=[...c.querySelectorAll('button')],r=b.map(x=>x.getBoundingClientRect()),name=t.querySelector('img').item.key,k=t.querySelector('.corner');
       for(const x of [...b,c.firstElementChild,...(k?[k]:[])]){const q=x.getBoundingClientRect();if(q.left<o.left-.5||q.right>o.right+.5||x!==k&&x.scrollWidth>x.clientWidth+1)wrong.push(name+' cut off')}
-      if(new Set(r.map(q=>Math.round(q.top))).size>1&&r.some(q=>q.width<c.clientWidth-30))wrong.push(name+' button alone');
+      {const by={};r.forEach(q=>(by[Math.round(q.top)]??=[]).push(q.width));if(Object.keys(by).length>1&&Object.values(by).some(w=>w.reduce((a,b)=>a+b+8,-8)<c.clientWidth-30))wrong.push(name+' button alone')}
       if(k){const q=k.getBoundingClientRect();if(Math.round(q.width)!==24||Math.round(q.height)!==24||Math.round(o.right-q.right)!==12||Math.round(q.top-o.top)!==12)wrong.push(name+' corner')}
       if(t.closest('.grid')){const at=top(t),mine=[top(c.firstElementChild)-at,...b.map(x=>top(x)-at)].join();if(!lines.has(at))lines.set(at,mine);else if(lines.get(at)!==mine)wrong.push(name+' out of line')}}
     return [...new Set(wrong)].slice(0,5).join('; ')})()`);
@@ -204,6 +216,14 @@ try {
 
   await click('Compress', '#nav'); await click('Select 40 shown'); const n40 = await picked1(); await shot('select-shown'); await click('Show more'); await click('Select 80 shown'); const n80 = await picked1(); await click('Select all'); const nAll = await picked1();
   ok(`select only what is shown, or all: ${n40}, ${n80}, ${nAll}`, n40 === 40 && n80 === 80 && nAll === await S('S.big().length') && nAll > 80); await click('Clear', '#dock');
+  // Two photos out of a big group: they leave, the rest stay together, and a rescan does not bring them back.
+  await click('Similar', '#nav'); const g0 = () => ev("document.querySelector('.group h2').textContent"), two = JSON.parse(await S('JSON.stringify(S.open()[0].list.slice(1,3).map(i=>i.key))')), was = await S('S.open()[0].list.length');
+  for (const k of two) await press(k, 'Ignore');
+  const left = () => S(`S.open().some(x=>x.list.length===${was - 2})&&!S.open().some(x=>x.list.some(i=>${JSON.stringify(two)}.includes(i.key)))`);
+  ok(`ignoring 2 of ${was} leaves the other ${was - 2} together: ${await g0()}`, await left()); await shot('ignore-two');
+  await click('Rescan'); await idle(); ok('and they stay away after a rescan', await left());
+  await click('Show 2 ignored'); ok('the two can be seen', await ev("document.querySelectorAll('.tile').length") === 2); await press(two[0], 'Stop ignoring'); await click('Back to the list'); ok('and brought back one by one', await S(`S.open().some(x=>x.list.length===${was - 1})`));
+  await click('Show 1 ignored'); await click('Stop ignoring all'); await click('Back to the list'); ok('or all at once', await S('S.open()[0].list.length') === was || await S(`S.open().some(x=>x.list.length===${was})`));
   // A long queue: one slim line, opened by hovering, never wider than the header, and the page stays put.
   await ev("scrollTo(0,0)"); await click('Compress', '#nav'); await click('Select all'); await click('Compress and replace', '#dock'); await until(() => ev("!document.getElementById('job').hidden"));
   const point = (x, y) => cmd('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y}), look = async () => { await sleep(450); return ev("(()=>{const r=id=>document.getElementById(id).getBoundingClientRect(),s=document.querySelector('#queue .strip');return {h:r('panel').height,top:r('top').height,main:r('main').top,right:r('panel').right<=r('top').right&&r('queue').right<=r('panel').right&&s.getBoundingClientRect().right<=r('panel').right,wide:s.scrollWidth>s.clientWidth,page:document.documentElement.scrollWidth<=innerWidth,cut:r('queue').bottom>r('panel').bottom+1}})()"); };

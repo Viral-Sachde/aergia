@@ -100,9 +100,11 @@ tiles decide, so a crisp face on a soft background stays out of the blurry pile.
   If Google asks to slow down, it waits and tries again. More can be
   added, or taken out, while it runs. Until one has worked, they go one by one and any failure stops the queue, and the rest wait for Continue.
 - Deleting one photo of a stack checks that the others stay, and restores them if not.
+- Compress makes photos just under the chosen size limit by default, with the highest quality that fits. Very
+  large photos get fewer pixels instead of a rougher picture. Best quality and smallest files are still there.
 - Compress says how many files over the size limit it does not offer and why, and can show them.
-- An ignored group of similar photos is remembered and stays away, also after a rescan. It comes back only if
-  a new photo joins it, or from Show ignored.
+- Ignored photos are remembered and stay away, also after a rescan: one photo, a few of a group, or the whole
+  group. Show ignored brings them back.
 - Left alone: live and motion photos, HDR photos and videos, items in shared albums, photos that are
   not JPEG, and items that do not use your storage.
 - If Google changes its answers, Aergia stops instead of guessing. It uses requests that the Google
