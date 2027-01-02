@@ -26,6 +26,7 @@ export async function replace(g, i, made, job, say, keep = []) {
     const key = await g.upload(made.blob, name, o.t, p => say('Uploading', p));
     if (key === i.key) throw new Error('Google treated the copy as the same item. Nothing was changed.');
     job.key = key;
+    say('Checking'); // the next photo starts uploading right now
     await job.save(key);
   }
   say('Checking');
@@ -42,8 +43,9 @@ export async function replace(g, i, made, job, say, keep = []) {
   for (const a of o.albums) if (!n.albums.some(b => b.key === a.key)) await g.addToAlbum(job.key, a.key);
   const old = await before;
   let wrong = '';
-  for (let k = 0, end = Date.now() + (i.dur ? 300000 : 120000); ; k++) {
-    let now; [n, now] = await Promise.all([g.info(job.key), patient(() => g.picture(n, 512)).catch(e => { if (e instanceof SlowDown) throw e; return null; })]);
+  for (let k = 0, end = Date.now() + (i.dur ? 300000 : 60000); ; k++) {
+    const asked = Date.now(); let now; [n, now] = await Promise.all([g.info(job.key), patient(() => g.picture(n, 512)).catch(e => { if (e instanceof SlowDown) throw e; return null; })]);
+    end += Math.max(0, Date.now() - asked - 5000); // time Google was busy does not count
     const has = new Set(n.albums.map(a => a.key));
     wrong = n.trashed ? 'it is not in your library' : Math.abs(n.t - o.t) > 999 ? 'the date is different' : n.text !== o.text ? 'the caption is missing'
       : o.fav && !n.fav ? 'the favorite mark is missing' : o.archived && !n.archived ? 'it is not archived' : o.albums.some(a => !has.has(a.key)) ? 'an album is missing'

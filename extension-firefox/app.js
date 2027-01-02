@@ -1,9 +1,9 @@
-import {Google, GoogleError, SlowDown, sleep} from './google.js';
-import {print, groups, samePicture, better, predict, useRust, apart, blurry, PRINT} from './look.js';
-import {Skip} from './shrink.js';
-import {make, replace} from './replace.js';
-import {Local, canOpenFolders, savedFolder} from './local.js';
-import {openDb} from './carry.js';
+import {Google, GoogleError, SlowDown, sleep} from './google.js?v=8864ec1d';
+import {print, groups, samePicture, better, predict, useRust, apart, blurry, PRINT} from './look.js?v=8864ec1d';
+import {Skip} from './shrink.js?v=8864ec1d';
+import {make, replace} from './replace.js?v=8864ec1d';
+import {Local, canOpenFolders, savedFolder} from './local.js?v=8864ec1d';
+import {openDb} from './carry.js?v=8864ec1d';
 
 const $ = id => document.getElementById(id);
 const el = (tag, o = {}, ...kids) => {
@@ -465,7 +465,8 @@ const corner = (i, why) => { const on = pick.has(i.key); return btn('', () => fl
 const live = (b, on) => { if (on) b.dataset.live = 1; return b; };
 function tile(i, o) {
   return el('div', {className: 'tile ' + (o.cls || '')}, btn(img(i), o.open, 'open', {'aria-label': `View ${i.name}`}), o.badge ? live(el('span', {className: 'badge'}, o.badge), o.live) : null, o.pick ? corner(i, o.pick) : null, i.dur ? el('span', {className: 'badge r'}, `${Math.floor(i.dur / 60000)}:${String(Math.round(i.dur / 1000) % 60).padStart(2, '0')}`) : null,
-    el('div', {className: 'cap'}, el('span', {}, o.text), ...o.buttons, bad.has(i.key) ? el('span', {className: 'err'}, bad.get(i.key)) : null));
+    // The picture opens the photo. Anywhere under it that is not a button selects it, like the corner.
+    el('div', o.pick ? {className: 'cap pick', onclick: e => e.target.closest('button') || flip(i.key)} : {className: 'cap'}, el('span', {}, o.text), ...o.buttons, bad.has(i.key) ? el('span', {className: 'err'}, bad.get(i.key)) : null));
 }
 function similar() {
   const here = showIgnored, all = open(), k = keepers(); showIgnored = !here; const other = open().length; showIgnored = here;
@@ -473,10 +474,12 @@ function similar() {
   // Photos can be picked for compressing here too. One that is marked for deletion cannot, and nothing hidden stays picked.
   const can = new Set(all.flatMap(x => x.list).filter(i => !drop.has(i.key) && !inQueue(i.key) && shrinks(i)).map(i => i.key));
   pick.forEach(q => can.has(q) || pick.delete(q));
+  const some = all.slice(0, shown).flatMap(x => x.list).map(i => i.key).filter(k => can.has(k));
   $('main').replaceChildren(head(here ? 'Similar photos: kept' : 'Similar photos', here ? 'You chose to keep these. They are not suggested again.' : 'Click a photo to zoom in and compare. Mark what you do not want, then delete.',
     here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} kept`, () => { showIgnored = !here; shown = 40; draw(); scrollTo(0, 0); }) : null,
     el('label', {}, 'Match ', el('select', {onchange: e => { loose = e.target.value === '1'; drop.clear(); change('Grouping', group); }}, el('option', {value: '0', selected: !loose}, 'close'), el('option', {value: '1', selected: loose}, 'loose, same scene'))),
     same.length ? btn(`Mark ${count(same.length, 'exact copy', 'exact copies')}`, () => { same.forEach(k => drop.add(k)); draw(); }) : null,
+    some.length && some.length < can.size ? btn(`Select ${some.length.toLocaleString()} shown`, () => { some.forEach(q => pick.add(q)); draw(); }, '', {title: 'Only the photos on this page, up to Show more'}) : null,
     can.size ? btn(`Select ${can.size.toLocaleString()} to compress`, () => { can.forEach(q => pick.add(q)); draw(); }) : null),
   ...all.slice(0, shown).map(({s, list}) => el('section', {className: 'group'},
     el('div', {className: 'ghead'}, el('h2', {}, `${count(list.length, 'photo')}, ${day(list[0])}`, s.stack ? el('small', {className: 'mute'}, ', stacked in Google Photos') : null), btn('Compare', () => view(list, 0, true)),
@@ -493,10 +496,12 @@ const flip = k => { pick.has(k) ? pick.delete(k) : pick.add(k); draw(); };
 function shrinkView(live = false) {
   const all = big(), lost = all.filter(i => bad.has(i.key)), todo = all.filter(i => !bad.has(i.key) && !inQueue(i.key)), any = new Set(all.filter(i => !inQueue(i.key)).map(i => i.key));
   pick.forEach(k => any.has(k) || pick.delete(k)); // nothing hidden stays selected
+  const page = new Set(all.slice(0, shown)), some = todo.filter(i => page.has(i)); // on the page now, up to Show more
   const redo = () => { pick.clear(); made = null; draw(); };
   const top = head('Compress', 'The smaller copy keeps the date, caption, favorite mark and albums. The original goes to the trash only after the copy is checked.',
     el('label', {}, 'Show ', el('select', {onchange: e => { kind = e.target.value; redo(); }}, ...[['all', 'photos and videos'], ['photo', 'photos only'], ['video', 'videos only']].map(([v, t]) => el('option', {value: v, selected: kind === v}, t)))),
     el('label', {}, 'Quality ', el('select', {id: 'quality', onchange: e => { quality = e.target.value; redo(); }}, ...[['best', 'best, looks the same'], ['small', 'smaller files, some loss']].map(([v, t]) => el('option', {value: v, selected: quality === v}, t)))),
+    some.length && some.length < todo.length ? btn(`Select ${some.length.toLocaleString()} shown`, () => { pick.clear(); some.forEach(i => pick.add(i.key)); draw(); }, '', {title: 'Only the photos on this page, up to Show more'}) : null,
     todo.length ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
     lost.length ? btn(`Select ${lost.length.toLocaleString()} failed`, () => { pick.clear(); lost.forEach(i => pick.add(i.key)); draw(); }) : null);
   const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', live: inQueue(i.key) === 'now', badge: inQueue(i.key) === 'now' ? called(Q.now.get(i.key).step) || 'Starting' : inQueue(i.key) ? 'In queue' : '', open: () => view(all, n, false), text: `${size(i.space)} to ${size(i.after)}`,

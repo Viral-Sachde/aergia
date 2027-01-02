@@ -3,11 +3,11 @@
 //
 // Nothing is ever destroyed here. "Delete" moves a file into .aergia-trash inside the
 // folder, compressing keeps the original there too, and "Empty trash" is the only way out.
-import {engine} from './engine.js';
-import {GoogleError} from './google.js';
-import {print} from './look.js';
+import {engine} from './engine.js?v=8864ec1d';
+import {GoogleError} from './google.js?v=8864ec1d';
+import {print} from './look.js?v=8864ec1d';
 import {Input, BlobSource, ALL_FORMATS} from './vendor/mediabunny.min.mjs';
-import {openDb} from './carry.js';
+import {openDb} from './carry.js?v=8864ec1d';
 
 const PICS = /\.(jpe?g|png|webp|gif|bmp|avif)$/i, VIDS = /\.(mp4|m4v|mov|webm)$/i;
 export const BIN = '.aergia-trash', NOTE = '.aergia.json';
@@ -21,7 +21,7 @@ let workers = null, jobId = 0;
 const waiting = new Map(), queue = [];
 function work(job) {
   if (workers === null) {
-    try { workers = Array.from({length: LANES}, () => { const w = new Worker(new URL('./thumbs.js', import.meta.url), {type: 'module'}); w.busy = false; w.onmessage = e => { w.busy = false; const p = waiting.get(e.data.id); if (!p) return; clearTimeout(p.timer); waiting.delete(e.data.id); e.data.error ? p.no(new Error(e.data.error)) : p.ok(e.data); next(); }; w.onerror = e => broken(e); return w; }); } catch (e) { workers = []; }
+    try { workers = Array.from({length: LANES}, () => { const w = new Worker(new URL('./thumbs.js?v=8864ec1d', import.meta.url), {type: 'module'}); w.busy = false; w.onmessage = e => { w.busy = false; const p = waiting.get(e.data.id); if (!p) return; clearTimeout(p.timer); waiting.delete(e.data.id); e.data.error ? p.no(new Error(e.data.error)) : p.ok(e.data); next(); }; w.onerror = e => broken(e); return w; }); } catch (e) { workers = []; }
   }
   if (!workers.length) return inline(job);
   return new Promise((ok, no) => { queue.push({...job, id: ++jobId, ok, no}); next(); });

@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import zipfile
+import hashlib
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -33,6 +35,17 @@ CHROME = dict(BASE, manifest_version=3, minimum_chrome_version="120", permission
               host_permissions=HOSTS, background={"service_worker": "background.js"}, action={"default_title": "Open Aergia"},
               content_security_policy={"extension_pages": CSP})
 
+# Every file asks for the others by version, so a browser can never mix old and new ones it has kept.
+STAMP = hashlib.sha256(b"".join(f.read_bytes() for f in sorted((ROOT / "src").rglob("*")) if f.is_file() and f.name != ".DS_Store")).hexdigest()[:8]
+
+
+def stamp(folder):
+    page = folder / "app.html"
+    page.write_text(re.sub(r'((?:href|src)="[\w-]+\.(?:css|js))"', rf'\1?v={STAMP}"', page.read_text()))
+    for f in folder.glob("*.js"):
+        f.write_text(re.sub(r"((?:from |import\(|new URL\()'\./[\w-]+\.(?:js|wasm))'", rf"\1?v={STAMP}'", f.read_text()))
+
+
 skip = shutil.ignore_patterns(".DS_Store")
 dist = ROOT / "dist"
 shutil.rmtree(dist, ignore_errors=True)
@@ -41,6 +54,7 @@ for folder, manifest, zipname in (("extension-firefox", FIREFOX, "aergia-firefox
     out = ROOT / folder
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(ROOT / "src", out, ignore=skip)
+    stamp(out)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     with zipfile.ZipFile(dist / zipname, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(out.rglob("*")):
@@ -51,5 +65,6 @@ for folder, manifest, zipname in (("extension-firefox", FIREFOX, "aergia-firefox
 app = ROOT / "site/app"
 shutil.rmtree(app, ignore_errors=True)
 shutil.copytree(ROOT / "src", app, ignore=shutil.ignore_patterns(".DS_Store", "background.js"))
+stamp(app)
 (app / "app.html").rename(app / "index.html")
 print("built", app)

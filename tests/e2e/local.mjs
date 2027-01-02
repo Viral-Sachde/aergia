@@ -152,7 +152,7 @@ try {
   await click('Similar', '#nav'); await mark('big.jpg').then(() => ok('a photo that is not in a group is not here', false), () => {});
   await mark('b.jpg'); await press('trip/a-small.jpg', 'Delete');
   ok('Similar: picks and delete marks side by side: ' + await ev("document.getElementById('dock').textContent"), await ev("/^1 item, saves about.*Compress and replace.*Delete 1/.test(document.getElementById('dock').textContent)")); await shot('similar-pick');
-  const zoomTo = v => ev(`(()=>{const r=document.querySelector('.head input[type=range]');r.value=${v};r.dispatchEvent(new Event('input',{bubbles:true}))})()`), fits = () => ev("[...document.querySelectorAll('.tile')].every(t=>{const o=t.getBoundingClientRect();return [...t.querySelectorAll('.cap button,.cap span,.corner')].every(b=>{const r=b.getBoundingClientRect();return r.left>=o.left&&r.right<=o.right&&b.scrollWidth<=b.clientWidth+1})})");
+  const zoomTo = v => ev(`(()=>{const r=document.querySelector('.head input[type=range]');r.value=${v};r.dispatchEvent(new Event('input',{bubbles:true}))})()`), fits = () => ev("[...document.querySelectorAll('.tile')].every(t=>{const o=t.getBoundingClientRect();return [...t.querySelectorAll('.cap button,.cap span,.corner')].every(b=>{const r=b.getBoundingClientRect();return r.left>=o.left&&r.right<=o.right&&(b.className==='corner'||b.scrollWidth<=b.clientWidth+1)})})");
   await zoomTo(180); await sleep(300); ok('the smallest photos: nothing under them is cut off', await fits()); await shot('small-similar');
   await ev("(()=>{const s=document.createElement('style');s.id='narrow';s.textContent='.row .tile img{width:135px!important}';document.head.append(s)})()"); await sleep(200); ok('nor under a small portrait photo', await fits()); await shot('small-portrait'); await ev("document.getElementById('narrow').remove()");
   await ev("[...document.querySelectorAll('nav button')].find(b=>/Compress/.test(b.textContent)).click()"); await sleep(300); ok('and the same on Compress', await fits()); await shot('small-compress');
@@ -175,6 +175,29 @@ try {
   t = Date.now(); await click('Rescan'); await idle(); const warm = Date.now() - t;
   console.log(`      400 photos: first scan ${(cold / 1000).toFixed(1)} s, rescan ${(warm / 1000).toFixed(1)} s`);
   ok('400 photos scanned and grouped', await S('S.lib.size') === 400 && await S('S.open().length') >= 2 && !await err());
+  // Every list at every photo size: in a row of photos the words and buttons line up, and no button drops to a line alone.
+  const neat = () => ev(`(()=>{const wrong=[],lines=new Map(),top=e=>Math.round(e.getBoundingClientRect().top);
+    for(const t of document.querySelectorAll('.tile')){const o=t.getBoundingClientRect(),c=t.querySelector('.cap'),b=[...c.querySelectorAll('button')],r=b.map(x=>x.getBoundingClientRect()),name=t.querySelector('img').item.key,k=t.querySelector('.corner');
+      for(const x of [...b,c.firstElementChild,...(k?[k]:[])]){const q=x.getBoundingClientRect();if(q.left<o.left-.5||q.right>o.right+.5||x!==k&&x.scrollWidth>x.clientWidth+1)wrong.push(name+' cut off')}
+      if(new Set(r.map(q=>Math.round(q.top))).size>1&&r.some(q=>q.width<c.clientWidth-30))wrong.push(name+' button alone');
+      if(k){const q=k.getBoundingClientRect();if(Math.round(q.width)!==24||Math.round(q.height)!==24||Math.round(o.right-q.right)!==12||Math.round(q.top-o.top)!==12)wrong.push(name+' corner')}
+      if(t.closest('.grid')){const at=top(t),mine=[top(c.firstElementChild)-at,...b.map(x=>top(x)-at)].join();if(!lines.has(at))lines.set(at,mine);else if(lines.get(at)!==mine)wrong.push(name+' out of line')}}
+    return [...new Set(wrong)].slice(0,5).join('; ')})()`);
+  for (const t of ['Compress', 'Blurry', 'Screenshots', 'Similar']) {
+    const bad = []; await click(t, '#nav');
+    for (const v of [180, 200, 260, 340, 420, 560, 700]) { await zoomTo(v); await sleep(150); const w = await neat(); if (w) bad.push(v + ': ' + w); if ([200, 340].includes(v)) { await ev("document.querySelector('.tile .corner')?.click();0"); await ev("document.querySelector('.tile')?.scrollIntoView({block:'center'});0"); await shot('neat-' + t + '-' + v); await ev("document.querySelector('.tile .corner[aria-pressed=true]')?.click();0"); } }
+    ok(`${t}: everything lines up at every photo size ${bad.join(' | ')}`, !bad.length);
+  }
+  await zoomTo(340);
+  // Real mouse clicks: the line under a photo selects it, the picture opens it.
+  await click('Compress', '#nav'); await ev("document.querySelector('.tile').scrollIntoView({block:'center'});0"); await sleep(300);
+  const hit = async sel => { const [x, y] = await ev(`(()=>{const r=document.querySelector('.tile ${sel}').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`); for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1}); await sleep(300); };
+  const isOpen = () => ev("document.getElementById('view').open"), picked1 = () => S('S.pick.size');
+  await hit('.cap>span'); ok('clicking the size line selects', await picked1() === 1 && !await isOpen()); await hit('.cap>span'); ok('clicking it again takes it back', await picked1() === 0);
+  await hit('.open'); ok('clicking the picture opens it and selects nothing', await isOpen() && await picked1() === 0); await ev("document.getElementById('view').close();0"); await sleep(200);
+
+  await click('Compress', '#nav'); await click('Select 40 shown'); const n40 = await picked1(); await shot('select-shown'); await click('Show more'); await click('Select 80 shown'); const n80 = await picked1(); await click('Select all'); const nAll = await picked1();
+  ok(`select only what is shown, or all: ${n40}, ${n80}, ${nAll}`, n40 === 40 && n80 === 80 && nAll === await S('S.big().length') && nAll > 80); await click('Clear', '#dock');
   // A long queue: one slim line, opened by hovering, never wider than the header, and the page stays put.
   await ev("scrollTo(0,0)"); await click('Compress', '#nav'); await click('Select all'); await click('Compress and replace', '#dock'); await until(() => ev("!document.getElementById('job').hidden"));
   const point = (x, y) => cmd('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y}), look = async () => { await sleep(450); return ev("(()=>{const r=id=>document.getElementById(id).getBoundingClientRect(),s=document.querySelector('#queue .strip');return {h:r('panel').height,top:r('top').height,main:r('main').top,right:r('panel').right<=r('top').right&&r('queue').right<=r('panel').right&&s.getBoundingClientRect().right<=r('panel').right,wide:s.scrollWidth>s.clientWidth,page:document.documentElement.scrollWidth<=innerWidth,cut:r('queue').bottom>r('panel').bottom+1}})()"); };

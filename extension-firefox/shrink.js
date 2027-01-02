@@ -1,5 +1,5 @@
 // Makes a smaller copy on this computer and checks it.
-import {samePicture} from './look.js';
+import {samePicture} from './look.js?v=8864ec1d';
 import {Input, Output, Conversion, BlobSource, BufferTarget, Mp4OutputFormat, ALL_FORMATS} from './vendor/mediabunny.min.mjs';
 
 export class Skip extends Error {}

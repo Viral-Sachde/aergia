@@ -2,7 +2,7 @@
 // Several run at once, one per spare processor core (see local.js).
 // look.js waits for the Rust engine to load. The handler below has to exist before that
 // wait, or messages that arrive early are lost, so look.js is loaded on the side.
-const look = import('./look.js');
+const look = import('./look.js?v=8864ec1d');
 
 async function shrink(src, W, H, px) {
   const k = Math.min(1, px / Math.max(W, H)), w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
