@@ -1,6 +1,6 @@
 // Compares pictures. Runs on this computer only. The heavy loops run in the Rust engine
 // (engine.wasm) when it is available; the JavaScript here is the fallback and the reference.
-import {engine} from './engine.js?v=8864ec1d';
+import {engine} from './engine.js?v=98bc8ae8';
 export const useRust = {on: !!engine};
 const canvas = (w, h) => new OffscreenCanvas(w, h).getContext('2d', {willReadFrequently: true});
 

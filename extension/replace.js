@@ -1,8 +1,8 @@
 // Replaces one item with a smaller copy. The original is trashed last, and only
 // after the copy is confirmed to look right and to carry everything over.
-import {samePicture} from './look.js?v=8864ec1d';
-import {photo, video, Skip} from './shrink.js?v=8864ec1d';
-import {sleep, patient, SlowDown} from './google.js?v=8864ec1d';
+import {samePicture} from './look.js?v=98bc8ae8';
+import {photo, video, Skip} from './shrink.js?v=98bc8ae8';
+import {sleep, patient, SlowDown} from './google.js?v=98bc8ae8';
 
 export async function make(g, i, say, level) {
   const o = await g.info(i.key);

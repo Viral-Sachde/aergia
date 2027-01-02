@@ -108,7 +108,8 @@ try {
   await go(BASE + '/app/'); await open(); ok('and so does clearing the browser data: the folder remembers', await same());
   t = Date.now(); await click('Rescan'); await idle(); const again = Date.now() - t;
   ok(`second scan is quick: first ${first} ms, again ${again} ms`, again < first);
-  await click('Show 1 kept'); await click('Stop keeping'); await click('Back to the list'); await click('Clear', '#dock');
+  ok('an ignored group stays away after a rescan too', await same()); await click('Similar', '#nav'); await shot('ignore-similar');
+  await click('Show 1 ignored'); await click('Stop ignoring'); await click('Back to the list'); await click('Clear', '#dock');
 
   // Compress: smaller copy in place, original in the trash, undo.
   await click('Compress', '#nav');
@@ -119,6 +120,11 @@ try {
   await click('Compress and replace', '#dock'); await sleep(150);
   const steps = new Set(); while (await ev('aergia.state.working')) { steps.add(await ev("document.querySelector('#job .now')?.textContent.split(' ')[0]||''")); await sleep(60); }
   await shot('compressed');
+  // Nothing over the limit is missing without a word.
+  await ev('scrollTo(0,0);0'); const told = () => ev("document.querySelector('.aside')?.textContent||''"), shownNow = () => ev("document.querySelectorAll('#biglist .tile').length");
+  const over = await S("[...S.lib.values()].filter(i=>(i.space||i.size)>=S.limit*1048576).length"), offered = await S('S.big().length'), out = await S('S.others().length');
+  ok(`every file over the limit is listed or explained: ${over} = ${offered} + ${out}. ${await told()}`, over === offered + out && out >= 2 && /already compressed/.test(await told()) && /not a JPEG/.test(await told()));
+  await shot('left-out-line'); await click('Show them'); ok('the ones left out can be seen, each with its reason', await shownNow() === out && await ev("[...document.querySelectorAll('#biglist .tile')].every(t=>t.querySelector('.note')?.textContent&&!t.querySelector('.corner'))")); await shot('left-out'); await click('Back to the list'); ok('and back', await shownNow() === offered);
   const after = await fileSize('big.jpg');
   ok(`compressed in place: ${(before / 1e6).toFixed(1)} MB to ${(after / 1e6).toFixed(1)} MB, steps ${[...steps].filter(Boolean).join(' > ')}`, after < before * .8 && await fileSize('.aergia-trash/big.jpg') === before && !await err() && steps.has('Checking'));
   ok('the copy is upright, the same size, and not offered again', await S("S.lib.get('big.jpg').w===4000&&S.lib.get('big.jpg').h===6000&&!S.big().some(i=>i.key==='big.jpg')&&S.tight.has('big.jpg')"));

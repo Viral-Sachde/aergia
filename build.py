@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 WASM = ROOT / "engine/target/wasm32-unknown-unknown/release/aergia_engine.wasm"
 
 if "--engine" in sys.argv:

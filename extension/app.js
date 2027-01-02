@@ -1,9 +1,9 @@
-import {Google, GoogleError, SlowDown, sleep} from './google.js?v=8864ec1d';
-import {print, groups, samePicture, better, predict, useRust, apart, blurry, PRINT} from './look.js?v=8864ec1d';
-import {Skip} from './shrink.js?v=8864ec1d';
-import {make, replace} from './replace.js?v=8864ec1d';
-import {Local, canOpenFolders, savedFolder} from './local.js?v=8864ec1d';
-import {openDb} from './carry.js?v=8864ec1d';
+import {Google, GoogleError, SlowDown, sleep} from './google.js?v=98bc8ae8';
+import {print, groups, samePicture, better, predict, useRust, apart, blurry, PRINT} from './look.js?v=98bc8ae8';
+import {Skip} from './shrink.js?v=98bc8ae8';
+import {make, replace} from './replace.js?v=98bc8ae8';
+import {Local, canOpenFolders, savedFolder} from './local.js?v=98bc8ae8';
+import {openDb} from './carry.js?v=98bc8ae8';
 
 const $ = id => document.getElementById(id);
 const el = (tag, o = {}, ...kids) => {
@@ -35,7 +35,7 @@ const where = () => g.local ? 'the Aergia trash in this folder' : 'the Google Ph
 const pk = k => g.local ? g.email + '/' + k : k;
 let lib = new Map(), sets = [], tab = 'similar', loose = false, ready = false, working = false;
 let drop = new Set(), pick = new Set(), keepAll = [], jobs = {}, proven = false, quota = null, bin = null, shown = 40, freed = 0;
-let stacks = [], ignored = new Set(), tight = new Set(), showIgnored = false, limit = 1.5, kind = 'all', quality = 'best'; // limit: compress photos bigger than this many MB. tight: already compressed, never offered again
+let stacks = [], ignored = new Set(), tight = new Set(), showIgnored = false, aside = false, limit = 1.5, kind = 'all', quality = 'best'; // limit: compress photos bigger than this many MB. tight: already compressed, never offered again
 // Photos waiting to be compressed. A few run at once, and more can join while they run.
 const TOGETHER = 5;
 let REST = 30000; // the first break when Google is busy. Each one after it is twice as long, up to five minutes
@@ -257,8 +257,20 @@ const keepers = () => new Set(keepAll.flat());
 const open = () => { const k = keepers(); return sets.map(s => ({s, list: living(s)})).filter(x => x.list.length > 1 && x.list.every(i => k.has(i.key)) === (tab === 'similar' && showIgnored)); };
 function shrinks(i) {
   i.after = predict(i, quality); i.saves = i.after ? i.space - i.after : 0;
-  return i.space > 0 && !tight.has(i.key) && !i.live && i.saves > (i.dur ? 1e7 : 2e5) && i.saves > i.space * 0.2 && (!!i.dur || /\.jpe?g$/i.test(i.name));
+  return !leftOut(i);
 }
+// Why something is not offered for compressing, in words for the person. Empty when it is offered.
+function leftOut(i) {
+  if (tight.has(i.key)) return 'Already compressed';
+  if (!(i.space > 0)) return 'Takes none of your storage';
+  if (i.live) return 'Live photo';
+  if (!i.dur && !/\.jpe?g$/i.test(i.name)) return 'Not a JPEG';
+  const after = predict(i, quality), little = n => !(i.space - n > (i.dur ? 1e7 : 2e5) && i.space - n > i.space * 0.2);
+  if (!after || little(after)) return quality === 'best' && !little(predict(i, 'small')) ? 'Saves little at best quality' : 'Cannot get much smaller';
+  return '';
+}
+// Everything over the size limit that the Compress list leaves out.
+const others = () => [...lib.values()].filter(i => (kind === 'all' || (kind === 'video') === !!i.dur) && (i.space || i.size) >= limit * MB && leftOut(i) && !inQueue(i.key)).sort((a, b) => (b.space || b.size) - (a.space || a.size));
 const over = i => i.space >= limit * MB;
 const big = () => [...lib.values()].filter(i => (kind === 'all' || (kind === 'video') === !!i.dur) && shrinks(i) && over(i)).sort((a, b) => b.saves - a.saves);
 const shownHere = i => ignored.has(i.key) === showIgnored;
@@ -392,7 +404,7 @@ function refresh() {
 // ---------- screens ----------
 const TABS = {similar: ['Similar', () => open().length], compress: ['Compress', () => big().length], poor: ['Blurry and dark', () => poor().length], screens: ['Screenshots', () => screens().length], trash: ['Trash', () => null]};
 function menu() {
-  $('nav').replaceChildren(...(ready ? Object.entries(TABS).map(([k, [t, n]]) => { const c = n(); return btn([t, c != null && el('small', {}, c.toLocaleString())], () => { tab = k; if (!working) fail(); pick.clear(); shown = 40; showIgnored = false; draw(); scrollTo(0, 0); }, '', {'aria-current': String(k === tab)}); }) : []));
+  $('nav').replaceChildren(...(ready ? Object.entries(TABS).map(([k, [t, n]]) => { const c = n(); return btn([t, c != null && el('small', {}, c.toLocaleString())], () => { tab = k; if (!working) fail(); pick.clear(); shown = 40; aside = false; showIgnored = false; draw(); scrollTo(0, 0); }, '', {'aria-current': String(k === tab)}); }) : []));
 }
 function draw() {
   if (ready) keep();
@@ -466,7 +478,7 @@ const live = (b, on) => { if (on) b.dataset.live = 1; return b; };
 function tile(i, o) {
   return el('div', {className: 'tile ' + (o.cls || '')}, btn(img(i), o.open, 'open', {'aria-label': `View ${i.name}`}), o.badge ? live(el('span', {className: 'badge'}, o.badge), o.live) : null, o.pick ? corner(i, o.pick) : null, i.dur ? el('span', {className: 'badge r'}, `${Math.floor(i.dur / 60000)}:${String(Math.round(i.dur / 1000) % 60).padStart(2, '0')}`) : null,
     // The picture opens the photo. Anywhere under it that is not a button selects it, like the corner.
-    el('div', o.pick ? {className: 'cap pick', onclick: e => e.target.closest('button') || flip(i.key)} : {className: 'cap'}, el('span', {}, o.text), ...o.buttons, bad.has(i.key) ? el('span', {className: 'err'}, bad.get(i.key)) : null));
+    el('div', o.pick ? {className: 'cap pick', onclick: e => e.target.closest('button') || flip(i.key)} : {className: 'cap'}, el('span', {}, o.text), ...o.buttons, o.note ? el('span', {className: 'note'}, o.note) : null, bad.has(i.key) ? el('span', {className: 'err'}, bad.get(i.key)) : null));
 }
 function similar() {
   const here = showIgnored, all = open(), k = keepers(); showIgnored = !here; const other = open().length; showIgnored = here;
@@ -475,8 +487,8 @@ function similar() {
   const can = new Set(all.flatMap(x => x.list).filter(i => !drop.has(i.key) && !inQueue(i.key) && shrinks(i)).map(i => i.key));
   pick.forEach(q => can.has(q) || pick.delete(q));
   const some = all.slice(0, shown).flatMap(x => x.list).map(i => i.key).filter(k => can.has(k));
-  $('main').replaceChildren(head(here ? 'Similar photos: kept' : 'Similar photos', here ? 'You chose to keep these. They are not suggested again.' : 'Click a photo to zoom in and compare. Mark what you do not want, then delete.',
-    here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} kept`, () => { showIgnored = !here; shown = 40; draw(); scrollTo(0, 0); }) : null,
+  $('main').replaceChildren(head(here ? 'Similar photos: ignored' : 'Similar photos', here ? 'You chose to keep these. They are not suggested again.' : 'Click a photo to zoom in and compare. Mark what you do not want, then delete. Ignore a group to stop seeing it.',
+    here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} ignored`, () => { showIgnored = !here; shown = 40; draw(); scrollTo(0, 0); }) : null,
     el('label', {}, 'Match ', el('select', {onchange: e => { loose = e.target.value === '1'; drop.clear(); change('Grouping', group); }}, el('option', {value: '0', selected: !loose}, 'close'), el('option', {value: '1', selected: loose}, 'loose, same scene'))),
     same.length ? btn(`Mark ${count(same.length, 'exact copy', 'exact copies')}`, () => { same.forEach(k => drop.add(k)); draw(); }) : null,
     some.length && some.length < can.size ? btn(`Select ${some.length.toLocaleString()} shown`, () => { some.forEach(q => pick.add(q)); draw(); }, '', {title: 'Only the photos on this page, up to Show more'}) : null,
@@ -484,9 +496,9 @@ function similar() {
   ...all.slice(0, shown).map(({s, list}) => el('section', {className: 'group'},
     el('div', {className: 'ghead'}, el('h2', {}, `${count(list.length, 'photo')}, ${day(list[0])}`, s.stack ? el('small', {className: 'mute'}, ', stacked in Google Photos') : null), btn('Compare', () => view(list, 0, true)),
       here ? null : btn('Mark all but the best', () => { list.forEach((i, n) => n && !i.fav && !k.has(i.key) ? drop.add(i.key) : drop.delete(i.key)); draw(); }),
-      here ? btn('Stop keeping', () => { const go = new Set(list.map(i => i.key)); keepAll = keepAll.map(q => q.filter(x => !go.has(x))).filter(q => q.length); draw(); })
-        : btn('Keep all', () => { const mine = list.map(i => i.key); keepAll.push(mine); mine.forEach(q => drop.delete(q)); draw(); toast('Kept. This group will not be suggested again.', () => { keepAll = keepAll.filter(q => q !== mine); draw(); }); })),
-    el('div', {className: 'row'}, ...list.map((i, n) => tile(i, {cls: drop.has(i.key) ? 'off' : pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: n === 0 ? 'Best' : !here && k.has(i.key) ? 'You kept this' : copyOf(s, i) ? 'Same picture' : '', open: () => view(list, n, false),
+      here ? btn('Stop ignoring', () => { const go = new Set(list.map(i => i.key)); keepAll = keepAll.map(q => q.filter(x => !go.has(x))).filter(q => q.length); save(); draw(); })
+        : btn('Ignore', () => { const mine = list.map(i => i.key); keepAll.push(mine); mine.forEach(q => { drop.delete(q); pick.delete(q); }); save(); draw(); toast(`${count(mine.length, 'photo')} ignored. This group will not come up again.`, () => { keepAll = keepAll.filter(q => q !== mine); save(); draw(); }); }, '', {title: 'Keep all of these and do not show this group again'})),
+    el('div', {className: 'row'}, ...list.map((i, n) => tile(i, {cls: drop.has(i.key) ? 'off' : pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', badge: n === 0 ? 'Best' : !here && k.has(i.key) ? 'Ignored before' : copyOf(s, i) ? 'Same picture' : '', open: () => view(list, n, false),
       pick: can.has(i.key) && 'Select to compress', text: `${size(i.size)}, ${i.w} x ${i.h}`, buttons: [queueButton(i) || (!drop.has(i.key) && shrinks(i) ? btn(`Compress to ${size(i.after)}`, () => compress([i.key]), '', {disabled: working && !Q.on}) : null), btn(drop.has(i.key) ? 'Will be deleted' : 'Delete', () => mark(list, i.key), 'mark kill', {'aria-pressed': String(drop.has(i.key))})]}))))),
   ...[all.length ? more(all.length) : empty('No similar photos left.')].filter(Boolean));
 }
@@ -501,10 +513,17 @@ function shrinkView(live = false) {
   const top = head('Compress', 'The smaller copy keeps the date, caption, favorite mark and albums. The original goes to the trash only after the copy is checked.',
     el('label', {}, 'Show ', el('select', {onchange: e => { kind = e.target.value; redo(); }}, ...[['all', 'photos and videos'], ['photo', 'photos only'], ['video', 'videos only']].map(([v, t]) => el('option', {value: v, selected: kind === v}, t)))),
     el('label', {}, 'Quality ', el('select', {id: 'quality', onchange: e => { quality = e.target.value; redo(); }}, ...[['best', 'best, looks the same'], ['small', 'smaller files, some loss']].map(([v, t]) => el('option', {value: v, selected: quality === v}, t)))),
-    some.length && some.length < todo.length ? btn(`Select ${some.length.toLocaleString()} shown`, () => { pick.clear(); some.forEach(i => pick.add(i.key)); draw(); }, '', {title: 'Only the photos on this page, up to Show more'}) : null,
-    todo.length ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
-    lost.length ? btn(`Select ${lost.length.toLocaleString()} failed`, () => { pick.clear(); lost.forEach(i => pick.add(i.key)); draw(); }) : null);
-  const list = el('div', {id: 'biglist'}, el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', live: inQueue(i.key) === 'now', badge: inQueue(i.key) === 'now' ? called(Q.now.get(i.key).step) || 'Starting' : inQueue(i.key) ? 'In queue' : '', open: () => view(all, n, false), text: `${size(i.space)} to ${size(i.after)}`,
+    !aside && some.length && some.length < todo.length ? btn(`Select ${some.length.toLocaleString()} shown`, () => { pick.clear(); some.forEach(i => pick.add(i.key)); draw(); }, '', {title: 'Only the photos on this page, up to Show more'}) : null,
+    !aside && todo.length ? btn(`Select all ${todo.length.toLocaleString()}`, () => { pick.clear(); todo.forEach(i => pick.add(i.key)); draw(); }) : null,
+    !aside && lost.length ? btn(`Select ${lost.length.toLocaleString()} failed`, () => { pick.clear(); lost.forEach(i => pick.add(i.key)); draw(); }) : null);
+  // Nothing over the limit is hidden without a word: how many are left out, why, and a way to see them.
+  const rest = others(), why = new Map(); rest.forEach(i => why.set(leftOut(i), (why.get(leftOut(i)) || 0) + 1));
+  if (!rest.length) aside = false;
+  const words = [...why].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${n.toLocaleString()} ${w.toLowerCase().replace('jpeg', 'JPEG')}`).join(', ');
+  const line = rest.length ? el('div', {className: 'aside'}, el('p', {}, el('strong', {}, `${rest.length.toLocaleString()} more of ${limit} MB or more ${rest.length === 1 ? 'is' : 'are'} not offered: `), `${words}.${why.has('Saves little at best quality') ? ' Choose "smaller files" under Quality to include the ones that save little.' : ''}`),
+    btn(aside ? 'Back to the list' : 'Show them', () => { aside = !aside; shown = 40; pick.clear(); draw(); })) : null;
+  const list = aside ? el('div', {id: 'biglist'}, line, el('div', {className: 'grid'}, ...rest.slice(0, shown).map((i, n) => tile(i, {open: () => view(rest, n, false), text: size(i.space || i.size), note: leftOut(i), buttons: []}))), ...[more(rest.length)].filter(Boolean))
+  : el('div', {id: 'biglist'}, ...[line].filter(Boolean), el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'sel' : inQueue(i.key) ? 'wait' : '', live: inQueue(i.key) === 'now', badge: inQueue(i.key) === 'now' ? called(Q.now.get(i.key).step) || 'Starting' : inQueue(i.key) ? 'In queue' : '', open: () => view(all, n, false), text: `${size(i.space)} to ${size(i.after)}`,
     buttons: [btn('Preview', () => preview(i), '', {disabled: working}), queueButton(i) || null], pick: !inQueue(i.key) && 'Select to compress'}))),
   ...[all.length ? more(all.length) : empty(`Nothing of ${limit} MB or more is worth compressing.`)].filter(Boolean));
   // While the limit is being moved, only the list changes, so the slider stays in hand.
@@ -611,7 +630,7 @@ function paint(fresh) {
   if (set && picked.length) a.push(btn(`Delete ${picked.length}, keep ${V.list.length - picked.length}`, () => remove(picked.map(i => i.key)), 'del', {disabled: working}));
   if (set && !V.many && (inQueue(one.key) || shrinks(one))) a.push(queueButton(one) || btn(`Compress to ${size(one.after)}`, () => { $('view').close(); compress([one.key]); }, '', {disabled: working && !Q.on}));
   if (V.tab === 'poor' || V.tab === 'screens') a.push(btn(showIgnored ? 'Stop ignoring' : 'Ignore', () => ignore([one.key])));
-  if (V.tab === 'compress' && !V.pair) a.push(btn('Preview smaller copy', () => { $('view').close(); preview(one); }, 'go', {disabled: working}));
+  if (V.tab === 'compress' && !V.pair && shrinks(one)) a.push(btn('Preview smaller copy', () => { $('view').close(); preview(one); }, 'go', {disabled: working}));
   $('vbar').replaceChildren(...a); move();
 }
 function turn(n) { V.n = (V.n + n + V.list.length) % V.list.length; paint(!V.many); }
@@ -623,7 +642,7 @@ $('view').onkeydown = e => {
   else if (e.key.toLowerCase() === 'x' || e.key === 'Delete') { const k = V.list[V.n].key; if (V.tab === 'similar') mark(V.list, k); else if (V.tab === 'poor' || V.tab === 'screens') flip(k); }
 };
 addEventListener('beforeunload', e => { if (working) e.preventDefault(); });
-globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, queue: Q, running: [...Q.now.keys()], rust: useRust.on}; }, V: () => V, compress, oneByOne() { proven = false; }, restFor(ms) { REST = ms; },
+globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, others, ignored, limit, quality, g, tight, queue: Q, running: [...Q.now.keys()], rust: useRust.on}; }, V: () => V, compress, oneByOne() { proven = false; }, restFor(ms) { REST = ms; },
   useFolder(root) { localStorage.source = 'folder'; g = new Local(root); return scan(); }}; // for tests: any directory handle, such as the private one from navigator.storage
 sizePics();
 // After a refresh, carry on where it was. A folder needs its permission still in place.
