@@ -1,5 +1,5 @@
 import {Google, GoogleError, SlowDown, sleep} from './google.js';
-import {print, groups, samePicture, better, predict, useRust} from './look.js';
+import {print, groups, samePicture, better, predict, useRust, apart, blurry, PRINT} from './look.js';
 import {Skip} from './shrink.js';
 import {make, replace} from './replace.js';
 import {Local, canOpenFolders, savedFolder} from './local.js';
@@ -36,9 +36,10 @@ const pk = k => g.local ? g.email + '/' + k : k;
 let lib = new Map(), sets = [], tab = 'similar', loose = false, ready = false, working = false;
 let drop = new Set(), pick = new Set(), keepAll = [], jobs = {}, proven = false, quota = null, bin = null, shown = 40, freed = 0;
 let stacks = [], ignored = new Set(), tight = new Set(), showIgnored = false, limit = 1.5, kind = 'all', quality = 'best'; // limit: compress photos bigger than this many MB. tight: already compressed, never offered again
-// Photos waiting to be compressed. They run one at a time, and more can join while one runs.
-const Q = {list: [], now: null, on: false, stop: false, n: 0, saved: 0}; // list: {key, level}. n: started in this run
-const inQueue = k => Q.now === k ? 'now' : Q.list.some(q => q.key === k) ? 'waiting' : '';
+// Photos waiting to be compressed. A few run at once, and more can join while they run.
+const TOGETHER = 4;
+const Q = {list: [], now: new Map(), on: false, stop: false, n: 0, saved: 0}; // list: {key, level}. now: key to {i, step, part}, oldest first. n: started in this run
+const inQueue = k => Q.now.has(k) ? 'now' : Q.list.some(q => q.key === k) ? 'waiting' : '';
 const bad = new Map(), mine = k => g.email + ':' + k;
 // Decisions are saved twice: here, and next to the Google Photos site data. Firefox clears
 // this first place when a temporary add-on goes away.
@@ -74,8 +75,8 @@ const SHARE = [0, 0.3, 0.45, 0.8, 0.95, 1]; // how far along each step starts
 let J = null;
 function title() {
   if (!J) return;
-  const total = Q.n + Q.list.length;
-  J.name.textContent = (J.only ? 'Preview of ' : total > 1 ? `${Q.n} of ${total}: ` : '') + J.text;
+  const total = Q.n + Q.list.length, rest = Q.now.size - 1;
+  J.name.textContent = (J.only ? 'Preview of ' : total > 1 ? `${Q.n - Math.max(0, rest)} of ${total}: ` : '') + J.text + (!J.only && rest > 0 ? `, and ${rest} more at the same time` : '');
 }
 function job(i, step, part, only = false) {
   if (!i) { clearInterval(J?.timer); J = null; $('job').hidden = true; return; }
@@ -161,7 +162,7 @@ async function scan(ask = false) {
       r.onsuccess = () => { const c = r.result; if (!c) return ok(m); m.set(c.key, c.value); c.continue(); }; r.onerror = () => no(r.error);
     });
     let n = 0, missed = 0;
-    const todo = list.filter(i => { const p = old.get(pk(i.key)), fits = p && (!g.local || p.size === i.size && p.mtime === i.mtime); if (fits) Object.assign(i, p); return !fits; }), total = todo.length;
+    const todo = list.filter(i => { const p = old.get(pk(i.key)), fits = p?.v === PRINT && (!g.local || p.size === i.size && p.mtime === i.mtime); if (p && (fits || !g.local)) Object.assign(i, p); return !fits; }), total = todo.length;
     if (total) await inParallel(todo, async i => {
       const p = g.fingerprint ? (await g.fingerprint(i)).print : await print(await g.picture(i, 512)); Object.assign(i, p); put('print', pk(i.key), g.local ? {...p, size: i.size, mtime: i.mtime} : p);
     }, (done, lost, left) => { n = done; missed = lost; busy(`Looking at your photos: ${(list.length - total + n).toLocaleString()} of ${list.length.toLocaleString()}${left ? `, ${left} left` : ''}. Next time this is quick.`, n / total); });
@@ -214,9 +215,11 @@ async function group() {
   sets.sort((a, b) => lib.get(b.keys[0]).t - lib.get(a.keys[0]).t);
   const still = sets.filter(s => !lib.get(s.keys[0]).dur);
   if (still.length) await inParallel(still, async s => {
-    const m = s.keys.slice(0, 12).map(k => lib.get(k)), x = await Promise.all(m.map(i => g.picture(i, 512)));
+    // Only photos with nearly the same fingerprint can be the same picture, so only those are loaded.
+    const m = s.keys.slice(0, 40).map(k => lib.get(k)), got = new Map(), pic = i => got.get(i) || got.set(i, g.picture(i, 512)).get(i);
+    const near = (a, b) => m[a].hash && m[b].hash && apart(m[a].hash, m[b].hash) <= 40;
     // Remember which photo it is a copy of. If that one goes, this one is no longer a spare.
-    for (let b = 1; b < m.length; b++) for (let a = 0; a < b; a++) if (await samePicture(x[a], x[b])) { s.same.set(m[b].key, m[a].key); break; }
+    for (let b = 1; b < m.length; b++) for (let a = 0; a < b; a++) if (near(a, b) && await samePicture(await pic(m[a]), await pic(m[b]))) { s.same.set(m[b].key, m[a].key); break; }
   }, n => busy('Checking which photos are the same picture', n / still.length));
 }
 const living = s => s.keys.filter(k => lib.has(k)).map(k => lib.get(k)).sort(better);
@@ -231,7 +234,7 @@ function shrinks(i) {
 const over = i => i.space >= limit * MB;
 const big = () => [...lib.values()].filter(i => (kind === 'all' || (kind === 'video') === !!i.dur) && shrinks(i) && over(i)).sort((a, b) => b.saves - a.saves);
 const shownHere = i => ignored.has(i.key) === showIgnored;
-const poor = () => [...lib.values()].filter(i => shownHere(i) && !i.dur && !i.fav && !i.screen && i.std != null && (i.std < 4 || i.mean < 12 && i.std < 14 || i.sharp != null && i.sharp < 60)).sort((a, b) => (a.sharp || 0) - (b.sharp || 0));
+const poor = () => [...lib.values()].filter(i => shownHere(i) && !i.dur && !i.fav && !i.screen && i.std != null && (i.std < 4 || i.mean < 12 && i.std < 14 || blurry(i, localStorage.soft || 'clear'))).sort((a, b) => (a.detail ?? 0) - (b.detail ?? 0) || (a.sharp || 0) - (b.sharp || 0));
 const screens = () => [...lib.values()].filter(i => shownHere(i) && i.screen && !i.fav).sort((a, b) => b.t - a.t);
 
 // ---------- delete and undo ----------
@@ -257,40 +260,64 @@ async function remove(keys) {
 
 // ---------- compress ----------
 let made = null;
+// The header follows the photo that started first. When it is done, the next one takes over where it is.
+function follow() { const x = Q.now.values().next().value; if (x?.step) job(x.i, x.step, x.part); }
 async function prepare(i, say, level) { if (made?.key !== i.key || made.level !== level) made = {key: i.key, level, ...await make(g, i, say, level)}; return made; }
 // Puts photos in the queue, and starts it if it is not running.
 function compress(keys) {
   if (working && !Q.on) return;
   for (const k of keys) { pick.delete(k); if (lib.has(k) && !inQueue(k)) { bad.delete(k); drop.delete(k); Q.list.push({key: k, level: quality}); } }
-  return Q.on ? refresh() : runQueue();
+  if (!Q.on) return runQueue();
+  Q.fill?.(); refresh();
 }
 function unqueue(keys) { Q.list = Q.list.filter(q => !keys.includes(q.key)); refresh(); }
 async function runQueue() {
   if (working || !Q.list.length) return;
   await change('Starting', async () => {
-    const done = [], lost = []; let row = 0, step = '', broke = null; // row: failures in a row
+    const done = [], lost = []; let row = 0, broke = null, filming = null; // row: failures in a row. filming: the video being made smaller
     Object.assign(Q, {on: true, stop: false, n: 0, saved: 0}); draw();
-    while (Q.list.length && !Q.stop && !broke) {
-      const {key: k, level} = Q.list.shift(), i = lib.get(k); if (!i) continue;
-      Q.now = k; Q.n++; step = 'Starting'; refresh();
-      const say = (t, part) => { step = t; job(i, t, part); };
+    const one = async (i, level) => {
+      const k = i.key, me = {i, step: '', part: null}; let step = 'Starting';
+      Q.now.set(k, me); Q.n++; if (i.dur) filming = k; refresh(); title();
+      const say = (t, part) => {
+        step = t; Object.assign(me, {step: t, part});
+        if (filming === k && !['Downloading', 'Compressing'].includes(t)) { filming = null; fill(); } // the next video can start while this one uploads
+        if (Q.now.values().next().value === me) follow();
+      };
       try {
-        const m = await prepare(i, say, level);
+        const m = made?.key === k && made.level === level ? made : await make(g, i, say, level);
         const at = `${k}@${level}`, x = g.local ? await g.replace(i, m, say) : await replace(g, i, m, {key: jobs[at], save: key => { jobs[at] = key; return save(); }}, say, mates(new Set([k])));
         const won = i.space - (x.space ?? x.size); Q.saved += won; freed += won; delete jobs[at]; proven = true; await save();
         const fresh = {...i, key: x.key, dedup: x.dedup, thumb: x.thumb, w: x.w, h: x.h, size: x.size, space: x.space ?? x.size, name: x.name};
         lib.delete(k); lib.set(fresh.key, fresh); swap(k, fresh.key); drop.delete(k); tight.add(fresh.key); row = 0; done.push([i, fresh]); await save();
-        const {hash, color, mean, std, sharp} = fresh; if (hash) await put('print', pk(fresh.key), {hash, color, mean, std, sharp, size: fresh.size, mtime: fresh.mtime});
+        const {v, hash, color, grid, mean, std, sharp, detail} = fresh; if (hash) await put('print', pk(fresh.key), {v, hash, color, grid, mean, std, sharp, detail, size: fresh.size, mtime: fresh.mtime});
       } catch (e) {
         lost.push(k); bad.set(k, e.message.split(' Details:')[0]);
         if (e.small) { tight.add(k); await save().catch(console.error); }
         // One photo that cannot be read is passed over. Three in a row means something is wrong, and
         // until one photo has worked, so does any failure. Then the rest wait in the queue.
         const passed = proven && Q.n + Q.list.length > 1 && ['Downloading', 'Compressing'].includes(step) && ++row < 3;
-        if (!(e instanceof Skip) && !passed) { console.error(e); broke = new GoogleError(`Stopped at ${i.name} while ${step.toLowerCase()}: ${e.message || e.name}`); }
+        if (!(e instanceof Skip) && !passed) { console.error(e); broke ??= new GoogleError(`Stopped at ${i.name} while ${step.toLowerCase()}: ${e.message || e.name}`); }
       }
-      made = null; bin = null; pick.delete(k); Q.now = null;
-    }
+      if (made?.key === k) made = null;
+      bin = null; pick.delete(k); Q.now.delete(k); if (filming === k) filming = null;
+      if (Q.now.size) { refresh(); follow(); }
+    };
+    // Starts as many as fit. Until one photo has gone all the way through, they go one at a time. Only one video is
+    // made smaller at a time, and never two photos of one stack: the delete of one is checked against the others.
+    let finish, trouble = null;
+    const clash = k => stacks.some(s => s.keys.includes(k) && s.keys.some(o => Q.now.has(o)));
+    const fill = () => {
+      while (!Q.stop && !broke && !trouble && Q.now.size < (proven ? TOGETHER : 1)) {
+        Q.list = Q.list.filter(q => lib.has(q.key));
+        const n = Q.list.findIndex(q => !(filming && lib.get(q.key).dur) && !clash(q.key)); if (n < 0) break;
+        const [{key, level}] = Q.list.splice(n, 1);
+        one(lib.get(key), level).catch(e => { trouble ??= e; Q.now.delete(key); }).finally(fill);
+      }
+      if (!Q.now.size) finish();
+    };
+    Q.fill = fill; await new Promise(ok => { finish = ok; fill(); }); Q.fill = null;
+    Q.now.clear(); made = null; broke ??= trouble;
     const saved = Q.saved; Q.on = Q.stop = false;
     if (done.length || !broke) toast(!done.length && lost.length === 1 ? `Not compressed. ${bad.get(lost[0])}` : `${count(done.length, 'item')} compressed, ${size(saved)} saved${lost.length ? `. ${lost.length} not compressed, see the notes under them` : ''}`, done.length ? () => change('Bringing the originals back', async () => {
       if (g.local) { await g.restore(done.map(([o]) => o.dedup)); done.forEach(([o]) => { lib.set(o.key, o); tight.delete(o.key); }); await save(); } else {
@@ -307,7 +334,7 @@ function showQueue() {
   const at = $('queue').querySelector('.strip')?.scrollLeft || 0;
   const strip = el('div', {className: 'strip'}, ...Q.list.slice(0, 40).map(({key}) => { const i = lib.get(key), m = el('img', {alt: ''}); picture(i, 800).then(u => { m.src = u; }, () => {}); return btn(m, () => unqueue([key]), '', {title: `Take ${i.name} out of the queue`, 'aria-label': `Take ${i.name} out of the queue`}); }), n > 40 ? el('span', {}, `and ${(n - 40).toLocaleString()} more`) : null);
   $('queue').replaceChildren(el('span', {className: 'label'}, `${Q.on ? 'Up next' : 'Paused'}: ${n.toLocaleString()} waiting`), strip,
-    Q.on ? btn(Q.stop ? 'Keep going' : 'Stop after this one', () => { Q.stop = !Q.stop; showQueue(); }) : btn('Continue', runQueue, 'go', {disabled: working}),
+    Q.on ? btn(Q.stop ? 'Keep going' : Q.now.size > 1 ? `Stop after these ${Q.now.size}` : 'Stop after this one', () => { Q.stop = !Q.stop; if (!Q.stop) Q.fill?.(); showQueue(); }) : btn('Continue', runQueue, 'go', {disabled: working}),
     btn('Clear queue', () => unqueue(Q.list.map(q => q.key)), 'plain'));
   strip.scrollLeft = at;
 }
@@ -364,10 +391,17 @@ function start() {
 // How many people use Aergia. Each browser sends one random id, never anything about photos or accounts.
 const SITE = 'https://aergia-app.vercel.app';
 let people_n = 0;
+// Firefox asks about this when Aergia is installed, and in its settings. Without a yes, nothing is sent.
+async function mayCount() {
+  const api = globalThis.browser ?? globalThis.chrome;
+  if (!api?.runtime?.getManifest?.().browser_specific_settings) return true;
+  return !!(await api.permissions.getAll()).data_collection?.includes('technicalAndInteraction');
+}
 (async () => {
   const here = /^https?:$/.test(location.protocol), local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
   if (navigator.webdriver || here && local) return;
   try {
+    if (!await mayCount()) return;
     const id = localStorage['aergia:id'] ||= [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(36).padStart(2, '0')).join('');
     const r = await fetch((here ? '' : SITE) + '/api/count/', {method: 'POST', headers: {'content-type': 'text/plain'}, body: JSON.stringify({kind: 'use', id})});
     if (r.ok) { people_n = (await r.json()).users; if (!ready && !working) draw(); }
@@ -394,7 +428,7 @@ function similar() {
   pick.forEach(q => can.has(q) || pick.delete(q));
   $('main').replaceChildren(head(here ? 'Similar photos: kept' : 'Similar photos', here ? 'You chose to keep these. They are not suggested again.' : 'Click a photo to zoom in and compare. Mark what you do not want, then delete.',
     here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} kept`, () => { showIgnored = !here; shown = 40; draw(); scrollTo(0, 0); }) : null,
-    el('label', {}, 'Match ', el('select', {onchange: e => { loose = e.target.value === '1'; drop.clear(); change('Grouping', group); }}, el('option', {value: '0', selected: !loose}, 'close'), el('option', {value: '1', selected: loose}, 'loose, include bursts'))),
+    el('label', {}, 'Match ', el('select', {onchange: e => { loose = e.target.value === '1'; drop.clear(); change('Grouping', group); }}, el('option', {value: '0', selected: !loose}, 'close'), el('option', {value: '1', selected: loose}, 'loose, same scene'))),
     same.length ? btn(`Mark ${count(same.length, 'exact copy', 'exact copies')}`, () => { same.forEach(k => drop.add(k)); draw(); }) : null,
     can.size ? btn(`Select ${can.size.toLocaleString()} to compress`, () => { can.forEach(q => pick.add(q)); draw(); }) : null),
   ...all.slice(0, shown).map(({s, list}) => el('section', {className: 'group'},
@@ -448,7 +482,8 @@ function ignore(keys) {
 }
 function review(all, title, text) {
   const here = showIgnored; showIgnored = !here; const other = (tab === 'poor' ? poor : screens)().length; showIgnored = here;
-  $('main').replaceChildren(head(here ? `${title}: ignored` : title, here ? 'You chose to keep these. They are not suggested again.' : text, here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} ignored`, () => { showIgnored = !here; pick.clear(); shown = 40; draw(); }) : null), el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'off' : '', open: () => view(all, n, false), text: `${day(i)}, ${size(i.size)}`,
+  $('main').replaceChildren(head(here ? `${title}: ignored` : title, here ? 'You chose to keep these. They are not suggested again.' : text,
+    tab === 'poor' ? el('label', {}, 'Find ', el('select', {id: 'soft', onchange: e => { localStorage.soft = e.target.value; pick.clear(); shown = 40; draw(); }}, ...[['clear', 'clearly blurry'], ['slight', 'slightly soft too']].map(([v, t]) => el('option', {value: v, selected: (localStorage.soft || 'clear') === v}, t)))) : null, here || other ? btn(here ? 'Back to the list' : `Show ${other.toLocaleString()} ignored`, () => { showIgnored = !here; pick.clear(); shown = 40; draw(); }) : null), el('div', {className: 'grid'}, ...all.slice(0, shown).map((i, n) => tile(i, {cls: pick.has(i.key) ? 'off' : '', open: () => view(all, n, false), text: `${day(i)}, ${size(i.size)}`,
     buttons: [btn(showIgnored ? 'Stop ignoring' : 'Ignore', () => ignore([i.key])), btn(pick.has(i.key) ? 'Will be deleted' : 'Delete', () => flip(i.key), 'mark', {'aria-pressed': String(pick.has(i.key))})]}))), ...[all.length ? more(all.length) : empty('Nothing here.')].filter(Boolean));
 }
 async function trashView() {
@@ -536,7 +571,7 @@ $('view').onkeydown = e => {
   else if (e.key.toLowerCase() === 'x' || e.key === 'Delete') { const k = V.list[V.n].key; if (V.tab === 'similar') mark(V.list, k); else if (V.tab === 'poor' || V.tab === 'screens') flip(k); }
 };
 addEventListener('beforeunload', e => { if (working) e.preventDefault(); });
-globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, queue: Q, rust: useRust.on}; }, V: () => V,
+globalThis.aergia = {get state() { return {lib, sets, drop, pick, jobs, bad, ready, working, proven, open, big, poor, screens, stacks, ignored, limit, quality, g, tight, queue: Q, running: [...Q.now.keys()], rust: useRust.on}; }, V: () => V, compress, oneByOne() { proven = false; },
   useFolder(root) { localStorage.source = 'folder'; g = new Local(root); return scan(); }}; // for tests: any directory handle, such as the private one from navigator.storage
 sizePics();
 // After a refresh, carry on where it was. A folder needs its permission still in place.

@@ -227,8 +227,8 @@ export class Google {
   async trash(dedups, keep = []) {
     await this.rpc('XwAOJf', [null, 1, dedups, 3], true);
     const want = new Set(dedups);
-    for (let n = 0; n < 5 && want.size; n++) {
-      await sleep(500 + n * 1000);
+    for (let n = 0; n < 7 && want.size; n++) {
+      await sleep(n < 2 ? 200 : n * 600);
       await this.trashed(6, want);
     }
     if (want.size) throw new GoogleError('Google did not confirm the delete. Press Rescan to see what is really there.');
@@ -296,13 +296,18 @@ export class Google {
     const host = u => { try { return new URL(u).host; } catch (e) { return ''; } };
     const safe = u => /^https:\/\/[\w.-]+\.(googleusercontent|google|ggpht)\.com\//.test(u || ''), who = this.user ? '?authuser=' + this.user : '';
     const urls = [...new Set([o.download, o.original, ...(i.dur ? [`${i.thumb}=dv${who}`] : [`${i.thumb}=d${who}`, `${i.thumb}=s0-d-I${who}`])])].filter(safe);
+    // The way that worked last time goes first, so a blocked address is not tried for every photo.
+    const kind = i.dur ? 'video' : 'photo', known = (this.route ??= {})[kind], ways = urls.map((url, n) => ({url, n}));
+    if (known) ways.sort((a, b) => (b.n === known.n) - (a.n === known.n));
+    const works = (n, page) => { this.route[kind] = {n, page}; };
     const right = b => b && Math.abs(b.size - o.size) <= 16;
     let seen = [];
     for (let round = 0; round < 2; round++) {
       seen = [];
-      for (const url of urls) {
+      for (const {url, n} of ways) {
         const note = [];
-        for (const cookies of ['include', 'omit']) {
+        const direct = !(round === 0 && known?.n === n && known.page && o.size < 60e6); // only the page itself could load it last time
+        if (direct) for (const cookies of ['include', 'omit']) {
           try {
             const r = await fetch(url, {credentials: cookies, signal: AbortSignal.timeout(900000)});
             if (!r.ok) { note.push(r.status); continue; }
@@ -310,18 +315,19 @@ export class Google {
             let got = 0;
             for (;;) { const {done, value} = await reader.read(); if (done) break; parts.push(value); got += value.length; progress?.(Math.min(1, got / o.size)); }
             const b = new Blob(parts);
-            if (right(b)) return new Blob([await b.arrayBuffer()]);
+            if (right(b)) { works(n, false); return new Blob([await b.arrayBuffer()]); }
             note.push(`${b.size} of ${o.size} bytes`);
             break;
           } catch (e) { note.push(e.name === 'TypeError' ? 'blocked' : e.name); }
         }
         if (o.size < 60e6) for (const cookies of ['include', 'omit']) {
           const d = await this.run(pageFetch, url, 300000, cookies).catch(() => 'blocked');
-          if (typeof d === 'string' && d.startsWith('data:')) { const b = await (await fetch(d)).blob(); if (right(b)) return b; note.push(`page ${b.size} bytes`); break; }
+          if (typeof d === 'string' && d.startsWith('data:')) { const b = await (await fetch(d)).blob(); if (right(b)) { works(n, true); return b; } note.push(`page ${b.size} bytes`); break; }
           note.push('page ' + d);
         }
         seen.push(`${host(url)}: ${note.join(', ')}`);
       }
+      if (known?.page && round === 0) continue; // try every way before giving up
       if (!/429|50\d/.test(seen.join())) break;
       await sleep(8000);
     }

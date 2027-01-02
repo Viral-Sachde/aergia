@@ -182,7 +182,7 @@ p{margin:0}
 .sharp .txt{background:#fff;border-radius:var(--r);padding:34px}.sharp .txt p{margin-top:16px;color:var(--char);font-size:17px}
 .ph{position:relative;border-radius:var(--r);overflow:hidden;aspect-ratio:550/700;background:#fff}
 .ph img{width:100%;height:100%;object-fit:cover}
-.grid6{position:absolute;inset:0;display:grid;grid-template-columns:repeat(6,1fr);grid-template-rows:repeat(6,1fr)}
+.grid6{position:absolute;inset:0;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr)}
 .grid6 i{background:var(--c);border:1px solid #ffffff55}
 .ph .pill{position:absolute;left:18px;bottom:18px}
 @media(max-width:980px){.steps{grid-template-columns:1fr 1fr}.verdict,.sharp{grid-template-columns:1fr}.sharp .ph{max-width:420px}}
@@ -358,7 +358,7 @@ footer .notes a{color:#fff}
 <section class="how" id="how">
   <div class="wrap">
     <div class="intro"><p class="px rv" style="margin-bottom:20px">how it sees</p><h2 class="rv">Every photo becomes 256 dots.</h2>
-      <p class="lede rv d1">No cloud and no guesswork. Each photo gets a <b>256 bit fingerprint</b>, made on your computer. What you see here is the real thing, computed live in this page from the art around it.</p></div>
+      <p class="lede rv d1">No cloud and no guesswork. Each photo gets a <b>256 bit fingerprint</b>, made on your computer. What you see here is the real thing, computed live in this page from the art around it. Shots taken minutes apart are also laid over each other, so a retake still counts when the camera moved.</p></div>
     <div class="steps" id="steps">
       <div class="step rv"><div class="vis"><img src="img/art/youth-lilac.webp" alt="A photo"></div><span class="px">01</span><h3>Look.</h3><p>Each photo is read once, in parallel, one worker per processor core.</p></div>
       <div class="step rv d1"><div class="vis"><canvas id="hsmall" width="17" height="16" aria-label="The photo shrunk to 17 by 16 grey pixels"></canvas></div><span class="px">02</span><h3>Shrink.</h3><p>Down to <b>17 by 16 shades of grey</b>. The detail goes; the shape stays.</p></div>
@@ -370,7 +370,7 @@ footer .notes a{color:#fff}
       <div class="dark rv d1"><div class="pair"><img src="img/art/youth-lilac.webp" alt=""><img src="img/art/huntress-green.webp" alt=""></div><div><strong id="vdiff">0</strong><span>dots apart. Different photos: <b>left alone</b>.</span></div></div>
     </div>
     <div class="sharp">
-      <div class="txt rv"><p class="px">sharp, or not</p><h3 style="margin-top:16px;font-size:46px">36 tiles. The sharpest ones decide.</h3><p>Each photo is split into a 6 by 6 grid and the edges in every tile are measured, so a crisp face on a soft background stays out of the blurry pile.</p></div>
+      <div class="txt rv"><p class="px">sharp, or not</p><h3 style="margin-top:16px;font-size:46px">64 tiles. The sharpest ones decide.</h3><p>Each photo is split into an 8 by 8 grid, and fine detail is compared with coarse detail in every tile. Camera shake is caught, low contrast is not mistaken for blur, and a crisp face on a soft background stays out of the blurry pile.</p></div>
       <div class="ph rv d1"><img src="img/art/youth-lilac.webp" alt="A sharp photo of a marble head"><div class="grid6" id="ga"></div><span class="pill" id="la">Sharp</span></div>
       <div class="ph rv d2"><img src="img/art/youth-blur.webp" alt="A blurry copy of the same photo"><div class="grid6" id="gb"></div><span class="pill" id="lb">Blurry</span></div>
     </div>
@@ -550,14 +550,28 @@ function paintBits(el, cls) { el.replaceChildren(...cls.map(c => { const e = doc
   paintBits($('hbits'), ha.map(v => v ? 'k' : ''));
   paintBits($('hdiff'), ha.map((v, i) => v !== hb[i] ? 'd' : v ? 'k' : ''));
   $('vsame').textContent = apart(ha, hb); $('vdiff').textContent = apart(ha, hc);
-  // Sharpness per tile, as in look.js: the spread of edge strength in a 6 by 6 grid.
-  const tiles = img => { const W = 300, H = 380, d = down(img, W, H), g = new Float32Array(W * H), r = []; for (let i = 0; i < W * H; i++) g[i] = grey(d, i * 4);
-    for (let ty = 0; ty < 6; ty++) for (let tx = 0; tx < 6; tx++) { let s = 0, q = 0, n = 0; for (let y = 1 + Math.floor((H - 2) * ty / 6); y < 1 + Math.floor((H - 2) * (ty + 1) / 6); y++) for (let x = 1 + Math.floor((W - 2) * tx / 6); x < 1 + Math.floor((W - 2) * (tx + 1) / 6); x++) { const i = y * W + x, v = g[i - 1] + g[i + 1] + g[i - W] + g[i + W] - 4 * g[i]; s += v; q += v * v; n++; } r.push(q / n - (s / n) ** 2); } return r; };
+  // Fine detail against coarse detail per tile, as detail() in look.js: 8 by 8 tiles, each in its weakest direction.
+  const tiles = img => {
+    const k = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k), d = down(img, w, h), g = new Float32Array(w * h), out = [];
+    for (let i = 0; i < g.length; i++) g[i] = grey(d, i * 4);
+    for (let ty = 0; ty < 8; ty++) for (let tx = 0; tx < 8; tx++) {
+      const x0 = 4 + Math.floor((w - 8) * tx / 8), x1 = 4 + Math.floor((w - 8) * (tx + 1) / 8), y0 = 4 + Math.floor((h - 8) * ty / 8), y1 = 4 + Math.floor((h - 8) * (ty + 1) / 8);
+      let least = Infinity;
+      for (const s of [1, w, w + 1, w - 1]) {
+        let fine = 0, wide = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * w + x, a = 2 * g[i] - g[i - s] - g[i + s], b = 2 * g[i] - g[i - 4 * s] - g[i + 4 * s]; fine += a * a; wide += b * b; }
+        if (wide < 60 * (x1 - x0) * (y1 - y0)) { least = null; break; } // plain: says nothing about focus
+        least = Math.min(least, fine / wide);
+      }
+      out.push(least);
+    }
+    return out;
+  };
   const [pa, pb] = await Promise.all(['img/art/youth-lilac.webp', 'img/art/youth-blur.webp'].map(load)), A = tiles(pa), B = tiles(pb), top = Math.max(...A);
-  const show = (el, t) => el.replaceChildren(...t.map(v => { const e = document.createElement('i'), k = Math.min(1, Math.sqrt(v / top)); e.style.setProperty('--c', `rgba(220,247,160,${(.05 + .7 * k).toFixed(2)})`); return e; }));
+  const show = (el, t) => el.replaceChildren(...t.map(v => { const e = document.createElement('i'), k = Math.min(1, Math.sqrt((v || 0) / top)); e.style.setProperty('--c', `rgba(220,247,160,${(.05 + .7 * k).toFixed(2)})`); return e; }));
   show($('ga'), A); show($('gb'), B);
-  const pick = t => [...t].sort((x, y) => x - y)[32];
-  $('la').textContent = 'Sharp ' + Math.round(pick(A)).toLocaleString('en-US'); $('lb').textContent = 'Blurry ' + Math.round(pick(B)).toLocaleString('en-US');
+  const pick = t => { const v = t.filter(x => x != null).sort((x, y) => x - y); return v.length < 3 ? 0 : v[Math.floor((v.length - 1) * .9)]; };
+  $('la').textContent = 'Sharp ' + pick(A).toFixed(2); $('lb').textContent = 'Blurry ' + pick(B).toFixed(2);
 })();
 </script>
 </body>

@@ -29,28 +29,31 @@ export async function replace(g, i, made, job, say, keep = []) {
     await job.save(key);
   }
   say('Checking');
+  const before = g.picture(i, 512); before.catch(() => {});
   let n = await g.info(job.key);
   if (n.dedup === o.dedup) throw new Error('Google treated the copy as the same item. Nothing was changed.');
-  if (Math.abs(n.t - o.t) > 999 || n.tz !== o.tz) await g.setDate(n.dedup, o.t, o.tz);
-  if (o.text && n.text !== o.text) await g.setText(n.dedup, o.text);
-  if (o.fav && !n.fav) await g.setFav(n.dedup);
-  if (o.archived && !n.archived) await g.setArchived(n.dedup);
+  // All at once. Every one of these is checked below before the original is touched.
+  await Promise.all([
+    (Math.abs(n.t - o.t) > 999 || n.tz !== o.tz) && g.setDate(n.dedup, o.t, o.tz),
+    o.text && n.text !== o.text && g.setText(n.dedup, o.text),
+    o.fav && !n.fav && g.setFav(n.dedup),
+    o.archived && !n.archived && g.setArchived(n.dedup),
+  ]);
   for (const a of o.albums) if (!n.albums.some(b => b.key === a.key)) await g.addToAlbum(job.key, a.key);
-  const old = await g.picture(i, 512);
+  const old = await before;
   let wrong = '';
   for (let k = 0, end = Date.now() + (i.dur ? 300000 : 60000); ; k++) {
-    n = await g.info(job.key);
+    let now; [n, now] = await Promise.all([g.info(job.key), g.picture(n, 512).catch(() => null)]);
     const has = new Set(n.albums.map(a => a.key));
     wrong = n.trashed ? 'it is not in your library' : Math.abs(n.t - o.t) > 999 ? 'the date is different' : n.text !== o.text ? 'the caption is missing'
       : o.fav && !n.fav ? 'the favorite mark is missing' : o.archived && !n.archived ? 'it is not archived' : o.albums.some(a => !has.has(a.key)) ? 'an album is missing'
       : !(n.size > 0 && n.size <= made.blob.size * 1.02) ? 'the size is unexpected' : '';
     if (!wrong) {
-      const now = await g.picture(n, 512).catch(() => null);
       if (now && await samePicture(old, now, 8, 22).catch(() => false)) break;
       wrong = 'it does not look the same yet';
     }
     if (Date.now() > end) throw new Error(`The new copy was uploaded, but ${wrong}. The original was kept.`);
-    await sleep(1500 + k * 500);
+    await sleep(Math.min(3000, 400 + k * 400));
   }
   say('Finishing');
   await g.trash([o.dedup], keep);

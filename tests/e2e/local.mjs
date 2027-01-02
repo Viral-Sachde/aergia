@@ -136,17 +136,17 @@ try {
   ok('empty the trash', !await exists('.aergia-trash/big~2.jpg') && await exists('big.jpg') && await exists('trip/a-other.jpg'));
 
   // The queue: several at once, more added while one runs, stop, continue, take out.
-  await click('Rescan'); await idle(); await click('Compress', '#nav');
-  const mark = k => press(k, 'Select'), q = () => S("[S.queue.now,...S.queue.list.map(q=>q.key)].join()"), until = async (f, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await f()) return true; return false; };
-  await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.queue.now==='big.jpg'"));
+  await click('Rescan'); await idle(); await click('Compress', '#nav'); await ev('aergia.oneByOne();0'); // as on a first run, so the rest have to wait
+  const mark = k => press(k, 'Select'), q = () => S("[S.running.join('+'),...S.queue.list.map(q=>q.key)].join()"), until = async (f, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await f()) return true; return false; };
+  await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.running[0]==='big.jpg'"));
   await mark('b.jpg'); await mark('a.jpg'); ok('more can be picked while one is compressed', await ev("document.getElementById('dock').textContent").then(t => /^2 items.*Add to queue/.test(t))); await click('Add to queue', '#dock');
   ok('they wait in a visible queue: ' + await q(), await q() === 'big.jpg,b.jpg,a.jpg' && await ev("(()=>{const e=document.getElementById('queue');return !e.hidden&&e.querySelectorAll('.strip button').length===2&&/2 waiting/.test(e.textContent)})()") && await S('S.pick.size') === 0);
   await shot('queue');
   await click('Stop after this one', '#queue'); await idle();
   ok('stop leaves the rest waiting: ' + await q(), await q() === ',b.jpg,a.jpg' && await S("S.tight.has('big.jpg')&&!S.tight.has('b.jpg')") && await ev("/Paused: 2 waiting/.test(document.getElementById('queue').textContent)"));
   await press('a.jpg', 'Unqueue'); ok('one can be taken out', await q() === ',b.jpg'); await click('Undo', '#toast'); await idle(); ok('undo works while the queue is paused', await q() === ',b.jpg' && !await S("S.tight.has('big.jpg')") && !await err()); await mark('a.jpg'); await mark('big.jpg'); await click('Add to queue', '#dock');
-  const order = []; await until(async () => { const k = await S('S.queue.now'); if (k && order.at(-1) !== k) order.push(k); return !await S('S.working'); }, 60000);
-  ok('the queue then runs in order, to the end: ' + order.join() + ', ' + await ev("document.getElementById('toast').textContent"), order.join() === 'b.jpg,a.jpg,big.jpg' && await S("S.tight.has('b.jpg')&&S.tight.has('big.jpg')&&/much smaller/.test(S.bad.get('a.jpg'))&&!S.queue.list.length") && await ev("document.getElementById('queue').hidden") && /^2 items compressed.*1 not compressed/.test(await ev("document.getElementById('toast').textContent")) && !await err());
+  let most = 0; const order = []; await until(async () => { const k = JSON.parse(await S('JSON.stringify(S.running)')); k.forEach(x => order.includes(x) || order.push(x)); most = Math.max(most, k.length); return !await S('S.working'); }, 60000);
+  ok('the queue then starts in order, several at once, to the end: ' + order.join() + ', ' + await ev("document.getElementById('toast').textContent"), order.join() === 'b.jpg,a.jpg,big.jpg' && most > 1 && await S("S.tight.has('b.jpg')&&S.tight.has('big.jpg')&&/much smaller/.test(S.bad.get('a.jpg'))&&!S.queue.list.length") && await ev("document.getElementById('queue').hidden") && /^2 items compressed.*1 not compressed/.test(await ev("document.getElementById('toast').textContent")) && !await err());
   await click('Undo', '#toast'); await idle(); ok('undo covers the whole run', await S("!S.tight.has('big.jpg')&&!S.tight.has('b.jpg')") && !await err());
 
   // The same from Similar, next to the delete marks.
@@ -158,8 +158,8 @@ try {
   await click('Compress and replace', '#dock'); await idle();
   ok('Similar: all picked photos went through the queue, the delete mark stayed: ' + picked.join(), picked.length === able && able >= 1 && picked.includes('b.jpg') && await S("S.tight.has('b.jpg')&&!S.queue.list.length&&S.pick.size===0&&[...S.drop].join()==='trip/a-small.jpg'") && !await err());
   await click('Undo', '#toast'); await idle(); await press('trip/a-small.jpg', 'Will be deleted');
-  await click('Compress', '#nav'); await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.queue.now==='big.jpg'")); await click('Similar', '#nav'); await mark('b.jpg'); await click('Add to queue', '#dock');
-  ok('Similar: more can be added while one is compressed: ' + await q(), await q() === 'big.jpg,b.jpg'); await shot('similar-queue'); await idle(); ok('and it runs next', await S("S.tight.has('big.jpg')&&S.tight.has('b.jpg')") && !await err());
+  await click('Compress', '#nav'); await mark('big.jpg'); await click('Compress and replace', '#dock'); await until(() => S("S.running[0]==='big.jpg'")); await click('Similar', '#nav'); await mark('b.jpg'); await click('Add to queue', '#dock');
+  ok('Similar: more can be added while one is compressed: ' + await q(), await q() === 'big.jpg+b.jpg'); await shot('similar-queue'); await idle(); ok('and both finish', await S("S.tight.has('big.jpg')&&S.tight.has('b.jpg')") && !await err());
 
   // A folder swept before 1.0, when Aergia was FotoSweep: its trash and choices move to the new names.
   await ev(`(async()=>{const o=await navigator.storage.getDirectory();const d=await o.getDirectoryHandle('old',{create:true});const b=await (await d.getDirectoryHandle('.fotosweep-trash',{create:true})).getDirectoryHandle('trip',{create:true});let w=await (await b.getFileHandle('gone.jpg',{create:true})).createWritable();await w.write(await (await fetch('/fx/a.jpg')).blob());await w.close();w=await (await d.getFileHandle('.fotosweep.json',{create:true})).createWritable();await w.write('{"kept":"yes"}');await w.close();await aergia.useFolder(d)})()`); await idle();

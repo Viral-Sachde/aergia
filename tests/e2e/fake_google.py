@@ -1,5 +1,5 @@
 """A small stand-in for photos.google.com, for tests. Run by run.mjs."""
-import base64, hashlib, io, json, ssl, subprocess, sys, threading, time, urllib.parse
+import base64, hashlib, io, itertools, json, os, ssl, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -7,6 +7,8 @@ from PIL import Image, ImageDraw, ImageFilter
 D = sys.argv[1]
 MODE, LOG, TRASH, ITEMS, SESS = {}, [], [], {}, {}
 T0 = 1690000000000
+NEW = itertools.count(1)
+LAG = float(os.environ.get("LAG", 0))  # seconds added to every answer, for speed tests
 
 
 def scene(seed, w=3000, h=2000):
@@ -33,7 +35,7 @@ def add(key, data, name, dur=0, t=None, **k):
         from PIL import ImageOps
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
     ITEMS[key] = dict(key=key, data=data, im=im.convert("RGB"), name=name, dur=dur, t=t or T0 + len(ITEMS) * 86400000, tz=19800000,
-                      dedup="d" + hashlib.sha1(data).hexdigest()[:20], fav=False, text="", albums=[], live=False, owned=True, arch=False, **k)
+                      dedup="d" + hashlib.sha1(data + key.encode()).hexdigest()[:20], fav=False, text="", albums=[], live=False, owned=True, arch=False, **k)
     return ITEMS[key]
 
 
@@ -54,7 +56,6 @@ for n in (1, 2, 3):  # a stack of photos that do not look alike; only S1 is in t
     add("S%d" % n, jpg(scene(19 + n, 1200, 800)), "s%d.jpg" % n, t=T0 - 5 * 86400000 - n)["stack"] = "st_1"
 
 
-import os
 for n in range(int(os.environ.get("BULK", 0))):  # speed test: many items sharing a few pictures
     src = ITEMS[["A1", "B1", "BLUR", "SHOT"][n % 4]]
     ITEMS["Z%d" % n] = dict(src, key="Z%d" % n, dedup="z%d" % n, t=T0 - n * 86400000)
@@ -102,7 +103,7 @@ def rpc(id, q):
                 if q[1] == 3 and i["key"] in TRASH: TRASH.remove(i["key"]); LOG.append("restore " + i["key"])
         return [[]]
     if id == "mdpdU":
-        tok, name, ts = q[0][0]; data = SESS.pop(tok); key = "N%d" % (len(LOG) + 1); dur = 5000 if name.endswith("mp4") else 0
+        tok, name, ts = q[0][0]; data = SESS.pop(tok); key = "N%d" % next(NEW); dur = 5000 if name.endswith("mp4") else 0
         if MODE.get("wrongpic"): data = jpg(scene(99)); 
         add(key, data, name, dur=dur, t=ts + 7200000); ITEMS[key]["tz"] = 0; LOG.append("upload " + key); return [[[None, row(ITEMS[key])]]]
     one = lambda d: by(d)[0]
@@ -140,9 +141,10 @@ class H(BaseHTTPRequestHandler):
             if (id(im), n) not in THUMBS: c = im.copy(); c.thumbnail((n, n)); THUMBS[id(im), n] = jpg(c, 85)
             return self.send(THUMBS[id(im), n], "image/jpeg")
         if p.startswith("/o/") and MODE.get("nodownload"): return self.send("", code=403)
-        if p.startswith("/o/"): return self.send(ITEMS[p[3:]]["data"], "application/octet-stream")
+        if p.startswith("/o/"): time.sleep(LAG * 4); return self.send(ITEMS[p[3:]]["data"], "application/octet-stream")
         self.send("<!doctype html><title>Photos</title><script>window.WIZ_global_data=%s</script>" % json.dumps(dict(SNlM0e="at", eptZe="/u/3/_/PhotosUi/", oPEP7c="test@example.com", FdrFJe="1", cfb2h="b")))
     def do_POST(self):
+        time.sleep(LAG)
         b = self.rfile.read(int(self.headers.get("Content-Length") or 0)); u = urllib.parse.urlsplit(self.path); c = self.headers.get("X-Goog-Upload-Command", "")
         if c == "start":
             if MODE.get("slow"): time.sleep(3)

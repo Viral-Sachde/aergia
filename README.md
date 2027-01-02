@@ -42,7 +42,7 @@ every delete can be undone.
 | | 1. Google Photos | 2. A folder on this computer |
 |---|---|---|
 | Where | the extension | the extension, or the [web app](https://aergia-app.vercel.app/app/) |
-| Browsers | Chrome, Edge, Brave 120+, Firefox 130+ | Chrome, Edge, Brave (File System Access API) |
+| Browsers | Chrome, Edge, Brave 120+, Firefox 140+ | Chrome, Edge, Brave (File System Access API) |
 | Delete goes to | the Google Photos trash | `.aergia-trash/` inside the folder |
 | Choices saved in | this browser, and next to the Google Photos site data | this browser, and `.aergia.json` in the folder |
 
@@ -55,7 +55,7 @@ Download the zips from [Releases](https://github.com/Viral-Sachde/aergia/release
 **Chrome, Edge or Brave:** unzip `aergia-chrome.zip`, open `chrome://extensions`, turn on
 Developer mode, click Load unpacked and choose the unzipped folder.
 
-**Firefox 130 or newer:** unzip `aergia-firefox.zip`, open `about:debugging#/runtime/this-firefox`,
+**Firefox 140 or newer:** unzip `aergia-firefox.zip`, open `about:debugging#/runtime/this-firefox`,
 click Load Temporary Add-on and choose `manifest.json`. Firefox removes it when it quits; your
 choices are kept.
 
@@ -68,9 +68,13 @@ tab open. For a folder, click Open a folder and allow Aergia to edit files there
 2. **Shrink.** Down to 17 by 16 shades of grey. The detail goes; the shape stays.
 3. **Fingerprint.** Each pixel against its neighbour: 256 dots, light or dark.
 4. **Compare.** Photos 22 or fewer dots apart, with similar colours, are grouped.
+5. **Retakes.** Photos taken within 10 minutes of each other are also laid over each other, 24 by 24
+   greys with the light evened out, and moved a little to find the best fit. So a retake still
+   counts when the camera moved. Match "loose" accepts more, within 30 minutes.
 
-Sharpness is measured in a 6 by 6 grid of tiles, and a photo is judged by its sharpest tiles, so a
-crisp face on a soft background stays out of the blurry pile. The
+Blur is measured in an 8 by 8 grid of tiles, by comparing fine detail with coarse detail in four
+directions. Contrast does not matter, camera shake shows up as one weak direction, and the sharpest
+tiles decide, so a crisp face on a soft background stays out of the blurry pile. The
 [website](https://aergia-app.vercel.app/#how) runs this live on its own artwork.
 
 ## How it is fast
@@ -92,8 +96,8 @@ crisp face on a soft background stays out of the blurry pile. The
 - Compressing in Google Photos uploads the smaller copy, carries over date, caption, favourite mark
   and albums, compares the picture, and trashes the original last. In a folder, the original goes to
   the trash first and comes straight back if the copy cannot be written and read back.
-- Photos to compress wait in a queue and run one at a time. More can be added, or taken out, while it
-  runs. Until one has worked, any failure stops the queue, and the rest wait for Continue.
+- Photos to compress wait in a queue and up to four run at once, with one video at a time. More can be
+  added, or taken out, while it runs. Until one has worked, they go one by one and any failure stops the queue, and the rest wait for Continue.
 - Deleting one photo of a stack checks that the others stay, and restores them if not.
 - Left alone: live and motion photos, HDR photos and videos, items in shared albums, photos that are
   not JPEG, and items that do not use your storage.
@@ -106,7 +110,8 @@ Your photos are yours. We do not own your data, we do not copy it and we do not 
 cleaning. The website and the app count visits and people with a random id made in your browser
 (`site/api/`): visits are counted every time, unique visitors and people once each, in total and per day (UTC), using
 HyperLogLog, so no list of ids is kept. No photos, names, accounts or addresses are stored. Automated
-browsers are not counted.
+browsers are not counted. In Firefox, the extension sends the id only if you allow technical and
+interaction data, which Firefox asks about when you install it.
 
 ## Develop
 

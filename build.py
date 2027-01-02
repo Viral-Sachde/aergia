@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-VERSION = "1.1.0"
+VERSION = "1.0.0"
 WASM = ROOT / "engine/target/wasm32-unknown-unknown/release/aergia_engine.wasm"
 
 if "--engine" in sys.argv:
@@ -25,7 +25,8 @@ BASE = {"name": "Aergia", "short_name": "Aergia", "version": VERSION,
         "description": "Keep the one that matters. Clean up Google Photos or a folder of photos: compare similar shots, delete with undo, and compress."}
 ICONS = {"48": "icon.svg", "96": "icon.svg"}
 FIREFOX = dict(BASE, manifest_version=2, icons=ICONS, content_security_policy=CSP,
-               browser_specific_settings={"gecko": {"id": "aergia@local", "strict_min_version": "130.0"}},
+               browser_specific_settings={"gecko": {"id": "aergia@local", "strict_min_version": "140.0",
+                                                   "data_collection_permissions": {"required": ["none"], "optional": ["technicalAndInteraction"]}}},
                permissions=["scripting", "storage"] + HOSTS, background={"scripts": ["background.js"]},
                browser_action={"default_title": "Open Aergia", "default_icon": ICONS, "default_area": "navbar"})
 CHROME = dict(BASE, manifest_version=3, minimum_chrome_version="120", permissions=["scripting", "storage"],

@@ -36,8 +36,15 @@ try {
 
   if (process.env.BULK) { // speed test: BULK=500 DELAY=0.3 node tests/e2e/run.mjs
     await sleep(2500); const t = Date.now(); await click('Scan'); let a = 0; while (await ev('aergia.state.working')) { await sleep(100); if (!a && /Looking/.test(await ev("document.getElementById('busytext').textContent"))) a = Date.now(); }
-    console.log(`${await S('S.lib.size')} items, delay ${process.env.DELAY || 0}s: ${((Date.now() - a) / 1000).toFixed(1)}s looking and grouping, ${((Date.now() - t) / 1000).toFixed(1)}s in all ${await err()}`); throw Error('speed test done');
+    console.log(`${await S('S.lib.size')} items, delay ${process.env.DELAY || 0}s: ${((Date.now() - a) / 1000).toFixed(1)}s looking and grouping, ${((Date.now() - t) / 1000).toFixed(1)}s in all ${await err()}`); 
+    if (process.env.COMPRESS) { // and compressing: BULK=32 LAG=0.3 COMPRESS=1 node tests/e2e/run.mjs
+      await ev("(()=>{const S=aergia.state;aergia.compress([...S.lib.keys()].filter(k=>/^Z/.test(k)&&k.slice(1)%4===1))})();0"); const c = Date.now(); await idle();
+      console.log(`${(await log()).trash.length} photos compressed in ${((Date.now() - c) / 1000).toFixed(1)}s ${await err()}`);
+    }
+    throw Error('speed test done');
   }
+  const seen = JSON.parse(await ev("(window.wrappedJSObject||window).browser.permissions.getAll().then(p=>JSON.stringify(p))"));
+  ok('Firefox reports the usage data choice: ' + JSON.stringify(seen.data_collection), Array.isArray(seen.data_collection));
   await shot('start'); await mode('weird', 1); await click('Scan'); await idle(); ok('unknown answer from Google stops safely: ' + await err(), /does not know/.test(await err())); await mode('weird', 0);
   await click('Scan'); await idle();
   ok('scan reads the whole live library, pages included, without shared items', await S('S.ready&&S.lib.size') === 14 && !await err());

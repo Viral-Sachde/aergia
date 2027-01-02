@@ -39,6 +39,25 @@ for (const [w, h, soft] of [[512, 384, false], [384, 512, true], [61, 61, false]
   ok(`same-picture tiles: ${JSON.stringify(rs)}`, Math.abs(js.mean - rs.mean) < 1e-9 && Math.abs(js.worst - rs.worst) < 1e-9 && js.tiles === rs.tiles);
 }
 
+// Blur: fine detail against coarse detail, whatever the contrast.
+{
+  const W = 512, H = 384, base = new Float32Array(W * H);
+  for (let n = 0; n < 500; n++) { const x0 = rnd() * W | 0, y0 = rnd() * H | 0, s = 8 + rnd() * 60 | 0, v = rnd() * 255; for (let y = y0; y < Math.min(H, y0 + s); y++) for (let x = x0; x < Math.min(W, x0 + s); x++) base[y * W + x] = v; }
+  const smear = (a, r, across, down) => { let o = a; for (const d of [across && 1, down && W].filter(Boolean)) { const q = new Float32Array(o.length); for (let i = 0; i < q.length; i++) { let s = 0; for (let k = -r; k <= r; k++) s += o[Math.min(q.length - 1, Math.max(0, i + k * d))]; q[i] = s / (2 * r + 1); } o = q; } return o; };
+  const rgba = (a, k = 1) => { const p = new Uint8ClampedArray(a.length * 4); a.forEach((v, i) => { p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = 128 + (v - 128) * k; p[i * 4 + 3] = 255; }); return p; };
+  const d = (a, k) => look.detail(rgba(a, k), W, H), sharp = d(base), pale = d(base, .4), soft = d(smear(smear(base, 2, 1, 1), 2, 1, 1)), shaken = d(smear(smear(base, 3, 1, 0), 3, 1, 0));
+  ok(`detail: sharp ${sharp.toFixed(3)}, low contrast ${pale.toFixed(3)}, out of focus ${soft.toFixed(3)}, shaken sideways ${shaken.toFixed(3)}`, sharp > .1 && pale > .1 && soft < look.SOFT.clear && shaken < look.SOFT.clear);
+  ok('a plain picture has no detail to measure', look.detail(rgba(new Float32Array(W * H).fill(90)), W, H) === null);
+}
+// Bursts: the same scene moved a little within minutes, and never by time alone.
+{
+  const scene = () => { const a = new Float32Array(40 * 40); for (let n = 0; n < 40; n++) { const x0 = rnd() * 36 | 0, y0 = rnd() * 36 | 0, s = 3 + rnd() * 8 | 0, v = rnd() * 255; for (let y = y0; y < Math.min(40, y0 + s); y++) for (let x = x0; x < Math.min(40, x0 + s); x++) a[y * 40 + x] = v; } return a; };
+  const cut = (a, dx, dy, k = 1) => Uint8Array.from({length: 576}, (_, i) => a[(dy + (i / 24 | 0)) * 40 + dx + i % 24] * k);
+  const A = scene(), B = scene(), shot = (key, grid, t, more) => ({key, grid, t, w: 4000, h: 3000, dur: 0, std: 40, size: 1, fav: false, ...more});
+  const list = [shot('a1', cut(A, 5, 5), 0), shot('b1', cut(B, 5, 5), 1000), shot('a2', cut(A, 8, 6), 2000), shot('a3', cut(A, 5, 7, .6), 3000), shot('late', cut(A, 5, 5), 9e6), shot('screen', cut(A, 5, 5), 3500, {screen: true})];
+  const g = (await look.bursts(list, false)).map(x => x.map(i => i.key).join()); ok('bursts: moved and darker shots join, other scenes, later shots and screenshots do not: ' + g.join(' | '), g.join('|') === 'a1,a2,a3');
+}
+
 // A library: clusters of near-identical photos, bursts, screenshots, videos and singles.
 function library(n) {
   const out = [];
